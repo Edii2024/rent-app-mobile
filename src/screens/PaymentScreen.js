@@ -72,12 +72,40 @@ const PaymentScreen = ({ route, navigation }) => {
 
     if (paymentReference) {
       try {
+        // If this flow is a subscription purchase, verify + activate via backend
+        if (route.params?.flow === 'subscription') {
+          const verify = await subscriptionService.verifySubscriptionPayment(
+            paymentReference
+          );
+
+          const verified = verify?.status === 'success' || verify?.message === 'Payment verified successfully' || verify?.status === 'successful';
+
+          if (verified) {
+            // Activate subscription server-side (links subscription to payment)
+            await subscriptionService.activateSubscription();
+
+            Alert.alert('Subscription Active', 'Your subscription is now active.', [
+              {
+                text: 'View Properties',
+                onPress: () =>
+                  navigation.reset({ index: 0, routes: [{ name: 'Properties' }] }),
+              },
+            ]);
+            return;
+          }
+
+          // If not verified, fall through and show pending UI
+        }
+
+        // Generic payment verification for rents / other flows
         const statusResponse = await paymentService.checkPaymentStatus(
           paymentReference
         );
 
-        // Support both old and new response shapes
-        const isSuccess = statusResponse.success || statusResponse.status === 'success' || statusResponse.local_status === 'success';
+        const isSuccess =
+          statusResponse?.success ||
+          statusResponse?.status === 'success' ||
+          statusResponse?.local_status === 'success';
 
         if (isSuccess) {
           Alert.alert(
@@ -91,43 +119,19 @@ const PaymentScreen = ({ route, navigation }) => {
             ]
           );
         } else {
-          // If payment is pending, offer to re-open the payment link
-          const remote = statusResponse.remote_status || statusResponse.status || null;
           Alert.alert(
             'Payment Pending',
-            'Your payment is pending. Would you like to re-open the payment page to complete it?',
+            'Your payment is pending. Please check payment history or try re-opening the checkout.',
             [
-              {
-                text: 'Open Payment',
-                onPress: () => {
-                  if (paymentUrl) {
-                    Linking.openURL(paymentUrl).catch(() => {
-                      Alert.alert('Error', 'Unable to open payment link');
-                    });
-                  } else {
-                    Alert.alert('Unavailable', 'Payment link is not available.');
-                  }
-                },
-              },
-              {
-                text: 'Check History',
-                onPress: () => navigation.navigate('PaymentHistory'),
-              },
+              { text: 'Check History', onPress: () => navigation.navigate('PaymentHistory') },
               { text: 'Close', style: 'cancel', onPress: () => navigation.goBack() },
             ]
           );
         }
       } catch (error) {
-        Alert.alert(
-          'Success',
-          'Payment completed! Please check your payment history for confirmation.',
-          [
-            {
-              text: 'OK',
-              onPress: () => navigation.goBack(),
-            },
-          ]
-        );
+        Alert.alert('Success', 'Payment completed! Please check your payment history for confirmation.', [
+          { text: 'OK', onPress: () => navigation.goBack() },
+        ]);
       }
     }
   };

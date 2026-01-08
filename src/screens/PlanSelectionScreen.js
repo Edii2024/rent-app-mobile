@@ -107,6 +107,8 @@ const PlanSelectionScreen = ({ navigation }) => {
           planId: selectedPlan.id,
           paymentUrl,
           reference,
+          flow: 'subscription',
+          paymentReference: reference,
         });
       } else if (response.subscription) {
         // Already activated (if they had a pending payment)

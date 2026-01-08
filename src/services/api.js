@@ -6,11 +6,11 @@ import { logError } from '../utils/errorHandler';
 // Laravel API Base URL
 // Prefer EXPO_PUBLIC_API_URL if set; otherwise pick platform-safe localhost
 const DEFAULT_LOCAL_URL = Platform.OS === 'android'
-  ? 'http://10.112.213.177:8000/api' // Android emulator loopback
+  ? 'http://10.42.106.163:8000/api' // Android emulator loopback
   : 'http://localhost:8000/api';
 
 // Explicit IP override requested
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.69.208.96:8000/api' || DEFAULT_LOCAL_URL;
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.42.106.163:8000/api' || DEFAULT_LOCAL_URL;
 
 const api = axios.create({
   baseURL: API_BASE_URL,
