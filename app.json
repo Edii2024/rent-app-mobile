@@ -28,6 +28,10 @@
             ]
           }
         ]
+      ,
+        "LSApplicationQueriesSchemes": [
+          "rentapp"
+        ]
       }
     },
     "android": {
@@ -35,6 +39,11 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#4CAF50"
       },
+      "permissions": [
+        "INTERNET",
+        "android.permission.INTERNET",
+        "android.permission.QUERY_ALL_PACKAGES"
+      ],
       "package": "com.rentmanagement.app",
       "intentFilters": [
         {
@@ -42,6 +51,20 @@
           "data": [
             { "scheme": "rentapp" },
             { "scheme": "https", "host": "example.com", "pathPrefix": "/" }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        },
+        {
+          "action": "VIEW",
+          "data": [
+            { "scheme": "https", "host": "*.checkout.modempay.com", "pathPrefix": "/" }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        },
+        {
+          "action": "VIEW",
+          "data": [
+            { "scheme": "rentapp", "host": "payment" }
           ],
           "category": ["BROWSABLE", "DEFAULT"]
         }

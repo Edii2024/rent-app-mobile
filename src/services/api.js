@@ -2,15 +2,16 @@ import axios from 'axios';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { logError } from '../utils/errorHandler';
+import { parseApiError } from '../utils/errorHandler';
 
 // Laravel API Base URL
 // Prefer EXPO_PUBLIC_API_URL if set; otherwise pick platform-safe localhost
 const DEFAULT_LOCAL_URL = Platform.OS === 'android'
-  ? 'http://10.42.106.163:8000/api' // Android emulator loopback
+  ? 'http://10.226.134.201:8000/api' // Android emulator loopback
   : 'http://localhost:8000/api';
 
 // Explicit IP override requested
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.42.106.163:8000/api' || DEFAULT_LOCAL_URL;
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.226.134.201:8000/api' || DEFAULT_LOCAL_URL;
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -46,7 +47,23 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    // Log the error
+    // If server provided a user-facing message or validation errors, prefer that
+    if (error.response) {
+      try {
+        const data = error.response.data;
+        if (data?.message) {
+          error.message = data.message;
+        } else if (data?.errors) {
+          error.message = Object.values(data.errors).flat().join('\n');
+        }
+
+        // Also attach a parsed user message for convenience
+        error.userMessage = parseApiError(error);
+      } catch (e) {
+        // ignore parsing issues
+      }
+    }
+
     logError(error, 'API Response Error');
 
     // Handle network errors

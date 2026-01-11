@@ -9,15 +9,13 @@ import {
   Platform,
   Linking,
 } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import openUrlWithFallback from '../utils/openUrlWithFallback';
 import { subscriptionService } from '../services';
 import { useAuthStore } from '../store';
 import { parseApiError } from '../utils/errorHandler';
 
-// WebView is only available on native platforms
-let WebView = null;
-if (Platform.OS !== 'web') {
-  WebView = require('react-native-webview').WebView;
-}
+// No native WebView for external gateways: we open external browser instead
 
 const SubscriptionPaymentScreen = ({ route, navigation }) => {
   // Accept multiple possible param names that may come from the backend
@@ -78,26 +76,35 @@ const SubscriptionPaymentScreen = ({ route, navigation }) => {
   // If on web and we opened the payment in a new tab, poll the server for verification
   useEffect(() => {
     let mounted = true;
-    if (Platform.OS === 'web' && showWebView && paymentUrl && reference) {
-      setVerifying(true);
-      // Open window/tab
-      try {
-        if (typeof window !== 'undefined') {
-          window.open(paymentUrl, '_blank');
-        }
-      } catch (e) {
-        // fallback to Linking
-        Linking.openURL(paymentUrl).catch(() => {});
-      }
+      if (Platform.OS === 'web' && showWebView && paymentUrl) {
+        // If the popup was already opened by the initiating screen (PlanSelection),
+        // avoid opening another window here to prevent duplicate tabs/popups.
+        const openedByApp = params.openedByApp;
 
-      // Start polling in background
-      (async () => {
-        const ok = await verifyWithRetries(reference);
-        if (mounted && !ok) {
-          setVerifying(false);
+        if (reference) setVerifying(true);
+
+        if (!openedByApp) {
+          // Open in new tab/window
+          try {
+            if (typeof window !== 'undefined') {
+              window.open(paymentUrl, '_blank');
+            }
+          } catch (e) {
+            // fallback to expo-web-browser (non-blocking)
+            WebBrowser.openBrowserAsync(paymentUrl).catch(() => {});
+          }
         }
-      })();
-    }
+
+        // If we have a reference, start polling in background
+        if (reference) {
+          (async () => {
+            const ok = await verifyWithRetries(reference);
+            if (mounted && !ok) {
+              setVerifying(false);
+            }
+          })();
+        }
+      }
 
     return () => {
       mounted = false;
@@ -138,13 +145,26 @@ const SubscriptionPaymentScreen = ({ route, navigation }) => {
   }, [showWebView, reference]);
 
   const openInBrowser = async () => {
-    if (!paymentUrl) return;
+    if (!paymentUrl) {
+      console.warn('openInBrowser: missing paymentUrl', { params });
+      Alert.alert('Missing URL', 'Payment URL is not available. Please try again.');
+      return;
+    }
     try {
-      const can = await Linking.canOpenURL(paymentUrl);
-      if (can) await Linking.openURL(paymentUrl);
-      else Alert.alert('Cannot open link', 'Your device cannot open the payment URL.');
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        try {
+          window.open(paymentUrl, '_blank');
+          return;
+        } catch (innerErr) {
+          // fall through to fallback helper
+        }
+      }
+
+      await openUrlWithFallback(paymentUrl);
     } catch (e) {
-      Alert.alert('Error', 'Failed to open browser');
+      console.error('openInBrowser: error opening payment URL', e);
+      const message = e?.message || String(e);
+      Alert.alert('Failed to open checkout', `Could not open the payment page: ${message}`);
     }
   };
 
@@ -178,7 +198,29 @@ const SubscriptionPaymentScreen = ({ route, navigation }) => {
             {
               text: 'Continue',
               onPress: () => {
-                navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+                // Reset at the root navigator to ensure 'Main' route exists
+                const getRootNav = (nav) => {
+                  let r = nav;
+                  try {
+                    while (r.getParent && r.getParent()) {
+                      const p = r.getParent();
+                      if (!p) break;
+                      r = p;
+                    }
+                  } catch (e) {
+                    // ignore
+                  }
+                  return r;
+                };
+
+                const rootNav = getRootNav(navigation);
+                try {
+                  rootNav.reset({ index: 0, routes: [{ name: 'Main' }] });
+                } catch (e) {
+                  // If reset fails, fallback to local reset
+                  navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+                }
+
                 // Small delay then open MyProperties under Profile tab
                 setTimeout(() => {
                   try {
@@ -193,7 +235,24 @@ const SubscriptionPaymentScreen = ({ route, navigation }) => {
           ]);
         } else {
           Alert.alert('Subscription', 'Subscription activated, but could not retrieve details. Returning to main screen.', [
-            { text: 'OK', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Main' }] }) },
+            { text: 'OK', onPress: () => {
+                const getRootNav = (nav) => {
+                  let r = nav;
+                  try {
+                    while (r.getParent && r.getParent()) {
+                      const p = r.getParent();
+                      if (!p) break;
+                      r = p;
+                    }
+                  } catch (e) {
+                    // ignore
+                  }
+                  return r;
+                };
+                const rootNav = getRootNav(navigation);
+                try { rootNav.reset({ index: 0, routes: [{ name: 'Main' }] }); }
+                catch (e) { navigation.reset({ index: 0, routes: [{ name: 'Main' }] }); }
+              } },
           ]);
         }
       } else {
@@ -291,78 +350,30 @@ const SubscriptionPaymentScreen = ({ route, navigation }) => {
   }
 
   if (showWebView && paymentUrl) {
-    // On web, open the payment URL in a new window
+    // On web, open the payment URL in a new window and show a redirecting screen
     if (Platform.OS === 'web') {
       return (
         <View style={[styles.container, styles.center]}>
           <ActivityIndicator size="large" color="#4CAF50" />
           <Text style={styles.verifyingText}>Redirecting to payment...</Text>
-          {typeof window !== 'undefined' && (
-            // Open in new window for web
-            window.open(paymentUrl, '_blank') || 
-            Linking.openURL(paymentUrl)
-          )}
+          {typeof window !== 'undefined' && (window.open(paymentUrl, '_blank') || WebBrowser.openBrowserAsync(paymentUrl))}
         </View>
       );
     }
 
-    // On native platforms, use WebView
+    // On native platforms we open the external browser (handled in useEffect)
     return (
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() => {
-              Alert.alert('Cancel Payment?', 'Are you sure you want to cancel this payment?', [
-                { text: 'Continue Payment', style: 'cancel' },
-                {
-                  text: 'Cancel',
-                  style: 'destructive',
-                  onPress: () => {
-                    setShowWebView(false);
-                    navigation.goBack();
-                  },
-                },
-              ]);
-            }}
-          >
-            <Text style={styles.backButton}>← Back</Text>
+      <View style={[styles.container, styles.center]}>
+        <ActivityIndicator size="large" color="#4CAF50" />
+        <Text style={styles.verifyingText}>Opening payment in your browser…</Text>
+        <Text style={{ marginTop: 12, color: '#666', textAlign: 'center' }}>
+          The checkout opens in the system browser. After completing payment you'll be redirected back to the app.
+        </Text>
+        <View style={{ marginTop: 16 }}>
+          <TouchableOpacity onPress={openInBrowser} style={styles.reopenButton}>
+            <Text style={styles.reopenButtonText}>Reopen checkout</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Complete Payment</Text>
-          <View style={{ width: 50 }} />
         </View>
-
-        {WebView && (
-          <WebView
-            source={{ uri: paymentUrl }}
-            style={styles.webview}
-            onNavigationStateChange={handleWebViewNavigationStateChange}
-            onShouldStartLoadWithRequest={(req) => {
-              // Intercept deep links to our app scheme to avoid navigating inside WebView
-              try {
-                const u = req.url || '';
-                if (u.startsWith('rentapp://') || u.includes('payment-success') || u.includes('payment-cancelled') || u.includes('status=success')) {
-                  // handle via nav state change handler
-                  handleWebViewNavigationStateChange({ url: u });
-                  return false;
-                }
-              } catch (e) {
-                // ignore
-              }
-              return true;
-            }}
-            onLoadStart={() => setWebviewLoading(true)}
-            onLoadEnd={() => setWebviewLoading(false)}
-            javaScriptEnabled={true}
-            startInLoadingState={true}
-          />
-        )}
-
-        {webviewLoading && (
-          <View style={styles.loadingOverlay} pointerEvents="none">
-            <ActivityIndicator size="large" color="#4CAF50" />
-            <Text style={styles.verifyingText}>Loading payment page…</Text>
-          </View>
-        )}
       </View>
     );
   }
@@ -374,6 +385,14 @@ const SubscriptionPaymentScreen = ({ route, navigation }) => {
       <ActivityIndicator size="large" color="#4CAF50" style={{ marginTop: 12 }} />
 
       <View style={{ marginTop: 24 }}>
+        {paymentUrl && (
+          <View style={styles.noticeBox}>
+            <Text style={styles.noticeText}>Checkout opened in browser</Text>
+            <TouchableOpacity onPress={openInBrowser} style={styles.reopenButton}>
+              <Text style={styles.reopenButtonText}>Reopen checkout</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         <TouchableOpacity onPress={openInBrowser} style={styles.actionButton}>
           <Text style={styles.actionButtonText}>Open payment in browser</Text>
         </TouchableOpacity>
@@ -449,6 +468,28 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 16,
     color: '#666',
+  },
+  noticeBox: {
+    backgroundColor: '#fff8e1',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 12,
+    alignItems: 'center',
+  },
+  noticeText: {
+    color: '#665200',
+    marginBottom: 8,
+    fontWeight: '600',
+  },
+  reopenButton: {
+    backgroundColor: '#4CAF50',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 6,
+  },
+  reopenButtonText: {
+    color: 'white',
+    fontWeight: '700',
   },
 });
 

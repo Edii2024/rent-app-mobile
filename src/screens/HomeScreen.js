@@ -12,6 +12,7 @@ import { propertyService } from '../services';
 import { useFavoritesStore, useAuthStore } from '../store';
 import PropertyCard from '../components/PropertyCard';
 import ErrorMessage from '../components/ErrorMessage';
+import BrowserTestButton from '../components/BrowserTestButton';
 import { parseApiError } from '../utils/errorHandler';
 
 const HomeScreen = ({ navigation, route }) => {
@@ -20,6 +21,7 @@ const HomeScreen = ({ navigation, route }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [needsSubscription, setNeedsSubscription] = useState(false);
+  const [subscriptionInfo, setSubscriptionInfo] = useState(null);
   const favorites = useFavoritesStore((state) => state.favorites);
   const { user } = useAuthStore();
 
@@ -60,7 +62,20 @@ const HomeScreen = ({ navigation, route }) => {
     } catch (err) {
       // Check if error is due to subscription requirement
       if (err.response?.status === 402 || err.response?.data?.requires_subscription) {
-        console.log('✋ Subscription required - showing subscription prompt');
+        console.log('✋ Subscription required - checking latest subscription status');
+        try {
+          const status = await propertyService.checkSubscriptionStatus();
+          setSubscriptionInfo(status);
+          // If server reports active subscription, retry fetching properties
+          if (status?.has_active_subscription) {
+            console.log('✅ Server reports active subscription; retrying properties fetch');
+            setNeedsSubscription(false);
+            return loadProperties();
+          }
+        } catch (sErr) {
+          console.warn('Failed to fetch subscription status', sErr);
+        }
+
         setNeedsSubscription(true);
         setError(null);
       } else if (err.response?.status === 401 || err.response?.data?.requires_auth) {
@@ -119,6 +134,11 @@ const HomeScreen = ({ navigation, route }) => {
         >
           <Text style={styles.subscribeButtonText}>View Subscription Plans</Text>
         </TouchableOpacity>
+        {subscriptionInfo && subscriptionInfo.last_subscription ? (
+          <Text style={{ marginTop: 12, color: '#666' }}>
+            Last plan: {subscriptionInfo.last_subscription.plan_name} — expired on {new Date(subscriptionInfo.last_subscription.end_date).toDateString()}
+          </Text>
+        ) : null}
         <TouchableOpacity
           style={styles.retryButton}
           onPress={() => {
@@ -162,6 +182,7 @@ const HomeScreen = ({ navigation, route }) => {
 
   return (
     <View style={styles.container}>
+      <BrowserTestButton />
       <FlatList
         data={properties}
         renderItem={({ item }) => (

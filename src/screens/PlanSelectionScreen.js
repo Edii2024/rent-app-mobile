@@ -9,7 +9,10 @@ import {
   Alert,
   Image,
   Linking,
+  Platform,
 } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import openUrlWithFallback from '../utils/openUrlWithFallback';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
 import { subscriptionService } from '../services';
@@ -64,75 +67,64 @@ const PlanSelectionScreen = ({ navigation }) => {
     }
   };
 
-  const handleSubscribe = async (planId) => {
+  const handleSubscribe = async () => {
+    console.log('=== SUBSCRIBE BUTTON CLICKED ===');
+    
+    if (!selectedPlan) {
+      Alert.alert('Select a plan', 'Please select a subscription plan first');
+      return;
+    }
+
     try {
-      if (!selectedPlan) {
-        Alert.alert('Select a plan', 'Please select a subscription plan first');
-        return;
-      }
-
       setSubscribing(true);
+      console.log('🟢 Calling API for plan:', selectedPlan.id);
 
-      // Initiate payment (which will show ModemPay options)
+      // 1. Call API to get payment URL
       const response = await subscriptionService.initiateSubscriptionPayment({
         plan_id: selectedPlan.id,
         payment_method: 'modempay',
         phone: user?.phone || '',
+        amount: selectedPlan?.price ?? 0,
       });
 
-      // DEBUG: Log full raw response from backend for troubleshooting ModemPay mapping
-      try {
-        // eslint-disable-next-line no-console
-        console.log('DEBUG: initiateSubscriptionPayment response:', response);
-      } catch (e) {
-        // ignore
+      console.log('✅ API RESPONSE:', response);
+
+      // 2. Extract payment URL - Your response structure: response.payment.payment_url
+      const paymentData = response.payment;
+      
+      if (!paymentData || !paymentData.payment_url) {
+        console.log('❌ No payment URL found in response');
+        Alert.alert('Error', 'Could not get payment URL from server');
+        return;
       }
 
-      // Normalize possible response shapes from backend / ModemPay
-      const paymentUrl = response.payment_url || response.payment_link || response.data?.payment_link || response.data?.payment_url;
-      const paymentId = response.payment_id || response.data?.payment_intent_id || response.data?.payment_id;
-      const reference = response.reference || response.data?.reference || response.data?.metadata?.reference || response.data?.reference_id;
+      console.log('🟢 Payment URL found:', paymentData.payment_url);
+      console.log('🟢 Payment ID:', paymentData.payment_id);
+      console.log('🟢 Reference:', paymentData.reference);
 
-      if (paymentUrl) {
-        // Quick-fix: open ModemPay checkout immediately (external browser) and
-        // navigate to verification so app can verify when user returns.
-        try {
-          Linking.openURL(paymentUrl).catch(() => {});
-        } catch (e) {
-          // ignore
-        }
+      // 3. NAVIGATE IMMEDIATELY to WebView
+      console.log('🚀 Navigating to PaymentWebView...');
+      
+      navigation.navigate('PaymentWebView', {
+        paymentUrl: paymentData.payment_url,
+        paymentId: paymentData.payment_id,
+        reference: paymentData.reference,
+        planId: selectedPlan.id,
+        amount: paymentData.amount || selectedPlan.price,
+        currency: paymentData.currency || 'GMD',
+        flow: 'subscription',
+      });
 
-        navigation.navigate('SubscriptionPayment', {
-          paymentId,
-          planId: selectedPlan.id,
-          paymentUrl,
-          reference,
-          flow: 'subscription',
-          paymentReference: reference,
-        });
-      } else if (response.subscription) {
-        // Already activated (if they had a pending payment)
-        const updatedUser = {
-          ...user,
-          subscription_plan: response.subscription,
-        };
-        setUser(updatedUser);
+      console.log('✅ Navigation called successfully');
 
-        Alert.alert('Success', 'Subscription activated!', [
-          {
-            text: 'Continue',
-            onPress: () => {
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'Main' }],
-              });
-            },
-          },
-        ]);
-      }
     } catch (err) {
+      console.log('❌ ERROR in handleSubscribe:', err);
+      console.log('Error response:', err.response?.data);
+      console.log('Error message:', err.message);
+      
       Alert.alert('Subscription Failed', parseApiError(err));
     } finally {
+      console.log('=== SUBSCRIBE PROCESS COMPLETE ===');
       setSubscribing(false);
     }
   };
@@ -161,6 +153,60 @@ const PlanSelectionScreen = ({ navigation }) => {
           </Text>
         </View>
 
+        {/* Debug test button */}
+        {__DEV__ && (
+          <>
+            <TouchableOpacity
+              style={{
+                backgroundColor: '#007AFF',
+                paddingVertical: 10,
+                paddingHorizontal: 16,
+                borderRadius: 8,
+                alignSelf: 'center',
+                marginVertical: 12,
+              }}
+              onPress={() => {
+                const testPaymentUrl = 'https://test.checkout.modempay.com/b04689bc-33f8-4c11-8554-a7768056545b?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc1B1YmxpYyI6ZmFsc2UsImlhdCI6MTc2ODAwODQ2MywiZXhwIjoxNzY4MDA5MDYzfQ.4nwTLHCeBeb1ETAHT298e7lvl5OokN036e24rXAzPLA';
+                navigation.navigate('PaymentWebView', {
+                  paymentUrl: testPaymentUrl,
+                  paymentId: 246,
+                  reference: 'b04689bc-33f8-4c11-8554-a7768056545b',
+                  planId: selectedPlan?.id || 10,
+                  amount: '50.00',
+                  currency: 'GMD',
+                });
+              }}
+            >
+              <Text style={{ color: 'white', fontWeight: '700' }}>TEST: Open Payment WebView</Text>
+            </TouchableOpacity>
+
+            {/* Emergency debug button */}
+            <TouchableOpacity
+              style={{
+                backgroundColor: 'orange',
+                paddingVertical: 10,
+                paddingHorizontal: 16,
+                borderRadius: 8,
+                alignSelf: 'center',
+                marginVertical: 12,
+              }}
+              onPress={() => {
+                console.log('=== EMERGENCY DEBUG ===');
+                console.log('1. Navigation object exists:', !!navigation);
+                console.log('2. Selected plan:', selectedPlan);
+                console.log('3. Platform:', Platform.OS);
+                
+                if (selectedPlan) {
+                  console.log('4. Selected plan ID:', selectedPlan.id);
+                  console.log('5. Selected plan price:', selectedPlan.price);
+                }
+              }}
+            >
+              <Text style={{ color: 'white', fontWeight: '700' }}>DEBUG: Check State</Text>
+            </TouchableOpacity>
+          </>
+        )}
+
         {/* Plans Grid */}
         <View style={styles.plansContainer}>
           {plans.map((plan) => (
@@ -171,7 +217,10 @@ const PlanSelectionScreen = ({ navigation }) => {
                 selectedPlan?.id === plan.id && styles.planCardSelected,
                 plan.is_popular && styles.planCardPopular,
               ]}
-              onPress={() => setSelectedPlan(plan)}
+              onPress={() => {
+                console.log('Plan selected:', plan.id);
+                setSelectedPlan(plan);
+              }}
               disabled={subscribing}
             >
               {plan.is_popular && (
@@ -291,6 +340,10 @@ const PlanSelectionScreen = ({ navigation }) => {
               <Text style={styles.detailLabel}>Renewal:</Text>
               <Text style={styles.detailValue}>{selectedPlan.billing_period}</Text>
             </View>
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>Price:</Text>
+              <Text style={styles.detailValue}>GMD {selectedPlan.price}</Text>
+            </View>
           </View>
         )}
       </ScrollView>
@@ -302,7 +355,7 @@ const PlanSelectionScreen = ({ navigation }) => {
             styles.subscribeButton,
             (!selectedPlan || subscribing) && styles.subscribeButtonDisabled,
           ]}
-          onPress={() => handleSubscribe(selectedPlan?.id)}
+          onPress={handleSubscribe}
           disabled={!selectedPlan || subscribing}
         >
           {subscribing ? (
@@ -311,7 +364,7 @@ const PlanSelectionScreen = ({ navigation }) => {
             <>
               <MaterialIcons name="done-all" size={20} color="white" />
               <Text style={styles.subscribeButtonText}>
-                Subscribe for GMD {selectedPlan?.price || '0'}
+                {`Subscribe for GMD ${selectedPlan?.price || '0.00'}`}
               </Text>
             </>
           )}

@@ -83,19 +83,75 @@ export const propertyService = {
       handleServiceError(error, 'propertyService.getUserInquiries');
     }
   },
+
+  // Check subscription status (alias for mobile code expecting PropertyAPI.checkSubscriptionStatus)
+  checkSubscriptionStatus: async () => {
+    try {
+      const response = await api.get('/subscription/status');
+      return response.data;
+    } catch (error) {
+      // If unauthorized, return safe default
+      if (error.response?.status === 401) return { has_active_subscription: false };
+      handleServiceError(error, 'propertyService.checkSubscriptionStatus');
+    }
+  },
 };
 
 export const paymentService = {
-  // Initiate payment
-  initiatePayment: async (rentId, amount = null) => {
-    try {
-      const response = await api.post('/payments/initiate', {
-        rent_id: rentId,
-        amount,
-      });
-      return response.data;
-    } catch (error) {
-      handleServiceError(error, 'paymentService.initiatePayment');
+  // Initiate payment. Accept either a rent id or a property id.
+  initiatePayment: async (rentId = null, amount = null, propertyId = null) => {
+    const maxAttempts = 3;
+    const payload = {};
+    // If a rentId is supplied, verify it exists and is accessible to the tenant
+    // to avoid sending invalid rent ids to the backend (which returns 404).
+    if (rentId != null) {
+      try {
+        await api.get(`/rents/${rentId}`);
+      } catch (verifyErr) {
+        // Surface verification errors immediately so callers can handle (UI shows helpful message)
+        handleServiceError(verifyErr, 'paymentService.initiatePayment.verifyRent');
+      }
+    }
+    if (rentId != null) payload.rent_id = rentId;
+    else if (propertyId != null) payload.property_id = propertyId;
+    if (amount != null) payload.amount = amount;
+
+    const delay = (ms) => new Promise((res) => setTimeout(res, ms));
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const response = await api.post('/payments/initiate', payload);
+        return response.data;
+      } catch (error) {
+        const status = error?.response?.status;
+
+        // Do not retry for client errors other than 429
+        if (status && status !== 429 && status < 500) {
+          // Surface validation/404 errors immediately
+          handleServiceError(error, 'paymentService.initiatePayment');
+        }
+
+        // If 429 Too Many Requests, respect Retry-After header if present
+        if (status === 429) {
+          const ra = error.response.headers?.['retry-after'];
+          const wait = ra ? parseInt(ra, 10) * 1000 : Math.min(1000 * 2 ** attempt, 10000);
+          await delay(wait);
+          continue; // retry
+        }
+
+        // Retry for server errors (5xx) or network errors
+        if (!status || (status >= 500 && status < 600)) {
+          if (attempt < maxAttempts) {
+            // exponential backoff
+            const backoff = Math.min(500 * 2 ** attempt, 5000);
+            await delay(backoff);
+            continue;
+          }
+        }
+
+        // If we've exhausted retries or it's an unexpected status, surface error
+        handleServiceError(error, 'paymentService.initiatePayment');
+      }
     }
   },
 
@@ -515,6 +571,20 @@ export const subscriptionService = {
     }
   },
 
+  // Check subscription status (mobile-friendly endpoint)
+  checkStatus: async () => {
+    try {
+      const response = await api.get('/subscription/status');
+      return response.data;
+    } catch (error) {
+      // On error, return a safe default shape
+      if (error.response?.status === 401) {
+        return { has_active_subscription: false };
+      }
+      handleServiceError(error, 'subscriptionService.checkStatus');
+    }
+  },
+
   // Get subscription history
   getSubscriptionHistory: async () => {
     try {
@@ -558,7 +628,15 @@ export const subscriptionService = {
   // Initiate subscription payment (ModemPay integration)
   initiateSubscriptionPayment: async (paymentData) => {
     try {
-      const response = await api.post('/subscription-payments/initiate', paymentData);
+      // Ensure backend receives callback/return URLs required by Modem Pay
+      const base = (api.defaults && api.defaults.baseURL) ? api.defaults.baseURL.replace(/\/$/, '') : '';
+      const payload = Object.assign({}, paymentData, {
+        callback_url: paymentData.callback_url || (base + '/subscription-payments/webhook'),
+        return_url: paymentData.return_url || 'rentapp://payment/success',
+        cancel_url: paymentData.cancel_url || 'rentapp://payment/cancel',
+      });
+
+      const response = await api.post('/subscription-payments/initiate', payload);
       return response.data;
     } catch (error) {
       handleServiceError(error, 'subscriptionService.initiateSubscriptionPayment');

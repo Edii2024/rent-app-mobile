@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
+import { Linking } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Text, ActivityIndicator, View, BackHandler, Alert } from 'react-native';
@@ -26,9 +27,14 @@ import HelpSupportScreen from '../screens/HelpSupportScreen';
 import PrivacyPolicyScreen from '../screens/PrivacyPolicyScreen';
 import AddPropertyScreen from '../screens/AddPropertyScreen';
 import SubscriptionPaymentScreen from '../screens/SubscriptionPaymentScreen';
+import PaymentWebViewScreen from '../screens/PaymentWebViewScreen';
+import PaymentSuccessScreen from '../screens/PaymentSuccessScreen';
+import PaymentTest from '../screens/PaymentTest';
+import PayRentInputScreen from '../screens/PayRentInputScreen';
 
 // Store
 import { useAuthStore } from '../store';
+import { DEBUG_PAYMENT_URL, DEBUG_PAYMENT_REFERENCE } from '../config/debug';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -44,8 +50,13 @@ const HomeStack = () => {
       <Stack.Screen name="PropertyDetail" component={PropertyDetailScreen} />
       <Stack.Screen name="SendInquiry" component={SendInquiryScreen} />
       <Stack.Screen name="PaymentOptions" component={PaymentScreen} />
+      {/* Alias for legacy callers using 'PaymentScreen' */}
+      <Stack.Screen name="PaymentScreen" component={PaymentScreen} />
+      <Stack.Screen name="PayRentInput" component={PayRentInputScreen} />
       <Stack.Screen name="PlanSelection" component={PlanSelectionScreen} />
-      <Stack.Screen name="SubscriptionPayment" component={SubscriptionPaymentScreen} />
+        <Stack.Screen name="SubscriptionPayment" component={SubscriptionPaymentScreen} />
+        <Stack.Screen name="PaymentWebView" component={PaymentWebViewScreen} />
+          <Stack.Screen name="PaymentTest" component={PaymentTest} />
     </Stack.Navigator>
   );
 };
@@ -61,8 +72,12 @@ const SearchStack = () => {
       <Stack.Screen name="PropertyList" component={HomeScreen} />
       <Stack.Screen name="PropertyDetail" component={PropertyDetailScreen} />
       <Stack.Screen name="SendInquiry" component={SendInquiryScreen} />
+      {/* Alias for legacy callers using 'PaymentScreen' */}
+      <Stack.Screen name="PaymentScreen" component={PaymentScreen} />
+      <Stack.Screen name="PayRentInput" component={PayRentInputScreen} />
       <Stack.Screen name="PlanSelection" component={PlanSelectionScreen} />
       <Stack.Screen name="SubscriptionPayment" component={SubscriptionPaymentScreen} />
+      <Stack.Screen name="PaymentWebView" component={PaymentWebViewScreen} />
     </Stack.Navigator>
   );
 };
@@ -90,6 +105,7 @@ const ProfileStack = () => {
       <Stack.Screen name="Nawec" component={NawecScreen} />
       <Stack.Screen name="PlanSelection" component={PlanSelectionScreen} />
       <Stack.Screen name="SubscriptionPayment" component={SubscriptionPaymentScreen} />
+      <Stack.Screen name="PaymentWebView" component={PaymentWebViewScreen} />
       <Stack.Screen name="AccountSettings" component={AccountSettingsScreen} />
       <Stack.Screen name="MyProperties" component={MyPropertiesScreen} />
       <Stack.Screen name="AddProperty" component={AddPropertyScreen} />
@@ -99,6 +115,8 @@ const ProfileStack = () => {
       <Stack.Screen name="PropertyDetail" component={PropertyDetailScreen} />
       <Stack.Screen name="SendInquiry" component={SendInquiryScreen} />
       <Stack.Screen name="PaymentOptions" component={PaymentScreen} />
+      {/* Alias for legacy callers using 'PaymentScreen' */}
+      <Stack.Screen name="PaymentScreen" component={PaymentScreen} />
     </Stack.Navigator>
   );
 };
@@ -208,6 +226,86 @@ export const RootNavigator = () => {
     }
   };
 
+  // Deep link runtime listener: handle incoming rentapp:// links while app is running
+  useEffect(() => {
+    const parseParam = (url, name) => {
+      try {
+        const m = url.match(new RegExp('[?&]' + name + '=([^&]+)'));
+        return m && m[1] ? decodeURIComponent(m[1]) : null;
+      } catch (e) {
+        return null;
+      }
+    };
+
+    const handleDeepLink = ({ url }) => {
+      if (!url) return;
+      // Only handle subscription/payment success links
+      const isSuccess = url.includes('payment/success') || url.includes('payment-success') || url.includes('payment_success') || url.includes('payment?');
+      if (!isSuccess) return;
+
+      const transactionId = parseParam(url, 'transaction_id') || parseParam(url, 'tx') || parseParam(url, 'reference');
+      const subscriptionId = parseParam(url, 'subscription_id') || parseParam(url, 'sub_id');
+
+      // Navigate to SubscriptionPayment (PaymentSuccessScreen) with params
+      try {
+        navigationRef.current?.navigate('SubscriptionPayment', { transactionId, subscriptionId });
+      } catch (e) {
+        // ignore navigation errors until ready
+      }
+    };
+
+    // Handle initial URL if app was cold-started via deep link
+    Linking.getInitialURL().then((initialUrl) => {
+      if (initialUrl) handleDeepLink({ url: initialUrl });
+    }).catch(() => {});
+
+    // Subscribe to incoming links while app is running
+    const sub = Linking.addEventListener('url', handleDeepLink);
+    return () => {
+      try { sub.remove(); } catch (e) { /* ignore */ }
+    };
+  }, [navigationRef]);
+
+  // Dev-only: auto-open Payment screen for local testing when debug URL provided
+  useEffect(() => {
+    // Keep the dev auto-open behavior, but don't force the checkout screen on login.
+    // Instead: if the user already has an active subscription, show the property listings (Home),
+    // otherwise open the PlanSelection screen so users without subscriptions see plans first.
+    if (!__DEV__ || !DEBUG_PAYMENT_URL) return;
+    if (isLoading) return;
+    if (!(token && user)) return;
+
+    const hasActiveSubscription = !!(user?.subscription_plan && user.subscription_plan.status === 'active');
+
+    const tryOpen = () => {
+      try {
+        if (hasActiveSubscription) {
+          // Open main Home listing
+          navigationRef.current?.navigate('Main', {
+            screen: 'Home',
+            params: { screen: 'HomeBase' },
+          });
+        } else {
+          // Open plan selection for unsubscribed users
+          navigationRef.current?.navigate('Main', {
+            screen: 'Home',
+            params: { screen: 'PlanSelection' },
+          });
+        }
+      } catch (e) {
+        // ignore until ready
+      }
+    };
+
+    tryOpen();
+    const t1 = setTimeout(tryOpen, 500);
+    const t2 = setTimeout(tryOpen, 1500);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [isLoading, token, user, navigationRef.current, DEBUG_PAYMENT_URL]);
+
   if (isLoading) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
@@ -234,6 +332,8 @@ export const RootNavigator = () => {
         },
       }}
     >
+      {/* Top-level screen for deep-links (always available) */}
+      <Stack.Screen name="SubscriptionPayment" component={PaymentSuccessScreen} />
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {token && user ? (
           // User is logged in - only Main screen (tabs handle all routes)

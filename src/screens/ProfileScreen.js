@@ -288,28 +288,7 @@ const ProfileScreen = ({ navigation }) => {
             <MaterialIcons name="home" size={24} color="#fff" style={{marginRight: 8}} />
             <Text style={{color: '#fff', fontWeight: 'bold', fontSize: 16}}>View My Properties</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={{
-              backgroundColor: '#4CAF50',
-              padding: 16,
-              borderRadius: 10,
-              flexDirection: 'row',
-              alignItems: 'center',
-              width: '100%',
-              justifyContent: 'center',
-            }}
-            onPress={() => navigation.navigate('PaymentScreen', {
-              rentId: tenantPayments[0]?.rent_id || null,
-              amount: tenantPayments[0]?.amount_due || 0,
-              propertyName: tenantPayments[0]?.property_name || '',
-              dueDate: tenantPayments[0]?.due_date || '',
-              period: tenantPayments[0]?.period || '',
-            })}
-            disabled={tenantPayments.length === 0}
-          >
-            <MaterialIcons name="payment" size={24} color="#fff" style={{marginRight: 8}} />
-            <Text style={{color: '#fff', fontWeight: 'bold', fontSize: 16}}>Make Payment</Text>
-          </TouchableOpacity>
+          {/* Removed direct Make Payment button - payments are initiated from properties */}
         </View>
 
         {/* Logout Button */}

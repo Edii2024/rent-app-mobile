@@ -8,29 +8,116 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
 } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { WebView } from 'react-native-webview';
+import openUrlWithFallback from '../utils/openUrlWithFallback';
 import { MaterialIcons } from '@expo/vector-icons';
-import { paymentService } from '../services';
+import { paymentService, rentService } from '../services';
 import { useAuthStore } from '../store';
 import { subscriptionService } from '../services';
 import NawecUnitPreview from '../components/NawecUnitPreview';
 
 const PaymentScreen = ({ route, navigation }) => {
-  const { rentId, amount, propertyName, dueDate, period } = route.params;
+  const { rentId, propertyId, amount, propertyName, dueDate, period } = route.params || {};
   const [loading, setLoading] = useState(false);
   const [paymentUrl, setPaymentUrl] = useState(null);
   const [paymentInProgress, setPaymentInProgress] = useState(false);
   const [paymentReference, setPaymentReference] = useState(null);
   const [paymentChannels, setPaymentChannels] = useState([]);
+  const [webviewLoading, setWebviewLoading] = useState(false);
   const { user } = useAuthStore();
   const [subscription, setSubscription] = useState(null);
   const [planExpired, setPlanExpired] = useState(false);
+  const [plans, setPlans] = useState([]);
+  const [selectedPlan, setSelectedPlan] = useState(null);
+  const [loadingPlans, setLoadingPlans] = useState(false);
 
   useEffect(() => {
     fetchPaymentChannels();
     loadSubscription();
+    // If this screen is used for subscription flow, load plans
+    if (route.params?.flow === 'subscription') fetchPlans();
+    // If a paymentUrl (or debugPaymentUrl) is provided via navigation params, open it in the WebView
+    const incomingDebugUrl = route.params?.debugPaymentUrl || route.params?.paymentUrl;
+    if (incomingDebugUrl) {
+      setPaymentUrl(incomingDebugUrl);
+      setPaymentInProgress(true);
+      if (route.params?.reference) setPaymentReference(route.params.reference);
+    }
   }, []);
+
+  const fetchPlans = async () => {
+    setLoadingPlans(true);
+    try {
+      const resp = await subscriptionService.getPlans();
+      setPlans(resp.plans || []);
+    } catch (e) {
+      console.warn('Failed to load plans', e);
+      setPlans([]);
+    } finally {
+      setLoadingPlans(false);
+    }
+  };
+
+  const handleSelectPlan = async (plan) => {
+    if (isInitiatingRef.current) return;
+    isInitiatingRef.current = true;
+    setIsInitiating(true);
+    setLoading(true);
+    setSelectedPlan(plan);
+
+    try {
+      let popup = null;
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        try { popup = window.open('about:blank'); } catch (e) { popup = null; }
+      }
+
+      const response = await subscriptionService.initiateSubscriptionPayment({
+        plan_id: plan.id,
+        payment_method: 'modempay',
+        phone: user?.phone || '',
+        amount: plan?.price ?? 0,
+      });
+
+      const paymentUrlVal = response.payment_url || response.payment_link || response.data?.payment_link || response.data?.payment_url;
+      const reference = response.reference || response.data?.reference || response.data?.reference_id || response.data?.metadata?.reference;
+
+      if (paymentUrlVal) {
+        try {
+          if (Platform.OS === 'web' && popup) {
+            try { popup.location.href = paymentUrlVal; } catch (inner) { window.open(paymentUrlVal, '_blank'); }
+          } else if (Platform.OS === 'web') {
+            await openUrlWithFallback(paymentUrlVal);
+          } // native: don't open external browser, open in-app WebView instead
+        } catch (e) {
+          console.warn('Failed to open payment URL for subscription (select)', e);
+        }
+
+        navigation.navigate('PaymentWebView', {
+          paymentUrl: paymentUrlVal,
+          reference,
+          planId: plan.id,
+          flow: 'subscription',
+          openedByApp: Platform.OS === 'web',
+        });
+
+        setPaymentInProgress(false);
+        setLoading(false);
+        return;
+      }
+
+      Alert.alert('Error', 'Payment URL is not available. Please try again later.');
+    } catch (e) {
+      console.error('Subscription initiation failed (select)', e);
+      Alert.alert('Subscription Error', 'Unable to start subscription payment.');
+    } finally {
+      isInitiatingRef.current = false;
+      setIsInitiating(false);
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     // Deep link handler (capture external browser redirects to app)
@@ -64,6 +151,29 @@ const PaymentScreen = ({ route, navigation }) => {
     } catch (error) {
       setPlanExpired(false);
     }
+  };
+
+  // Safe navigation: attempt to navigate using current navigator, otherwise walk up parents
+  const safeNavigate = (nav, target) => {
+    try {
+      let cursor = nav;
+      while (cursor) {
+        try {
+          const state = cursor.getState && cursor.getState();
+          const names = state?.routeNames;
+          if (Array.isArray(names) && names.includes(target)) {
+            cursor.navigate(target);
+            return;
+          }
+        } catch (e) {
+          // ignore and try parent
+        }
+        cursor = cursor.getParent && cursor.getParent();
+      }
+    } catch (e) {
+      // fallback
+    }
+    try { navigation.navigate(target); } catch (e) { /* swallow */ }
   };
 
   const onPaymentSuccess = async () => {
@@ -114,7 +224,7 @@ const PaymentScreen = ({ route, navigation }) => {
             [
               {
                 text: 'OK',
-                onPress: () => navigation.navigate('MyRents'),
+                onPress: () => safeNavigate(navigation, 'MyRents'),
               },
             ]
           );
@@ -123,7 +233,7 @@ const PaymentScreen = ({ route, navigation }) => {
             'Payment Pending',
             'Your payment is pending. Please check payment history or try re-opening the checkout.',
             [
-              { text: 'Check History', onPress: () => navigation.navigate('PaymentHistory') },
+              { text: 'Check History', onPress: () => safeNavigate(navigation, 'PaymentHistory') },
               { text: 'Close', style: 'cancel', onPress: () => navigation.goBack() },
             ]
           );
@@ -154,6 +264,42 @@ const PaymentScreen = ({ route, navigation }) => {
     const match = url.match(/[?&](?:payment_reference|reference)=([^&]+)/);
     if (match) setPaymentReference(decodeURIComponent(match[1]));
 
+    // Detect ModemPay-style success redirects: status=completed and transaction_id
+    try {
+      const statusMatch = url.match(/[?&]status=([^&]+)/);
+      const txMatch = url.match(/[?&](?:transaction_id|transaction)=([^&]+)/);
+      const status = statusMatch ? decodeURIComponent(statusMatch[1]) : null;
+      const txId = txMatch ? decodeURIComponent(txMatch[1]) : null;
+
+      if (status && status.toLowerCase() === 'completed' && txId) {
+        // Treat as success: attempt verification with backend using transaction id
+        (async () => {
+          try {
+            setPaymentInProgress(false);
+            setPaymentUrl(null);
+            // Try verification; subscriptionService should accept transaction id or reference
+            const verify = await subscriptionService.verifySubscriptionPayment(txId);
+            const verified = verify?.status === 'success' || verify?.message === 'Payment verified successfully' || verify?.status === 'successful' || verify?.success === true;
+            if (verified) {
+              // Activate and navigate to properties
+              try { await subscriptionService.activateSubscription(); } catch (e) { /* ignore if activation not needed here */ }
+              navigation.reset({ index: 0, routes: [{ name: 'Properties' }] });
+              return;
+            }
+
+            // If verification failed, fall back to generic handler
+            onPaymentFailed();
+          } catch (e) {
+            console.warn('Verification attempt failed for tx:', txId, e);
+            onPaymentFailed();
+          }
+        })();
+        return;
+      }
+    } catch (e) {
+      // ignore parsing errors and continue
+    }
+
     if (url.includes('payment-success') || url.includes('success')) {
       onPaymentSuccess();
     } else if (url.includes('payment-cancel') || url.includes('cancel')) {
@@ -175,81 +321,241 @@ const PaymentScreen = ({ route, navigation }) => {
     }
   };
 
+  const isInitiatingRef = React.useRef(false);
+  const [isInitiating, setIsInitiating] = useState(false);
+
   const handleInitiatePayment = async () => {
+    if (isInitiatingRef.current) return;
+    isInitiatingRef.current = true;
+    setIsInitiating(true);
     setLoading(true);
     setPaymentInProgress(true);
 
     try {
-      const response = await paymentService.initiatePayment({
-        rentId,
-        amount,
-      });
+      // If this is a subscription flow (selectedPlan present or route param), initiate subscription payment
+      const isSubscriptionFlow = route.params?.flow === 'subscription' || !!selectedPlan;
 
-      setPaymentUrl(response?.paymentUrl || null);
+      if (isSubscriptionFlow) {
+        // Use selectedPlan if present, otherwise ask user to pick one
+        if (!selectedPlan) {
+          Alert.alert('Select a plan', 'Please select a subscription plan first');
+          setPaymentInProgress(false);
+          setLoading(false);
+          isInitiatingRef.current = false;
+          setIsInitiating(false);
+          return;
+        }
+
+        try {
+          // Prepare popup for web to avoid popup blocking
+          let popup = null;
+          if (Platform.OS === 'web' && typeof window !== 'undefined') {
+            try { popup = window.open('about:blank'); } catch (e) { popup = null; }
+          }
+
+          const response = await subscriptionService.initiateSubscriptionPayment({
+            plan_id: selectedPlan.id,
+            payment_method: 'modempay',
+            phone: user?.phone || '',
+            amount: selectedPlan?.price ?? 0,
+          });
+
+          const paymentUrlVal = response.payment_url || response.payment_link || response.data?.payment_link || response.data?.payment_url;
+          const reference = response.reference || response.data?.reference || response.data?.reference_id || response.data?.metadata?.reference;
+
+          if (paymentUrlVal) {
+            try {
+              if (Platform.OS === 'web' && popup) {
+                try { popup.location.href = paymentUrlVal; } catch (inner) { window.open(paymentUrlVal, '_blank'); }
+              } else {
+                await openUrlWithFallback(paymentUrlVal);
+              }
+            } catch (e) {
+              console.warn('Failed to open payment URL for subscription', e);
+            }
+
+            // Navigate to subscription payment WebView screen
+            navigation.navigate('PaymentWebView', {
+              paymentUrl: paymentUrlVal,
+              reference,
+              planId: selectedPlan.id,
+              flow: 'subscription',
+              openedByApp: Platform.OS === 'web',
+            });
+            setPaymentInProgress(false);
+            setLoading(false);
+            return;
+          }
+        } catch (e) {
+          console.error('Subscription initiation failed', e);
+          Alert.alert('Subscription Error', 'Unable to start subscription payment.');
+          setPaymentInProgress(false);
+          setLoading(false);
+          return;
+        }
+      }
+
+      // If no rentId provided, try to resolve a tenant rent for this property
+      let effectiveRentId = rentId ?? null;
+      if (!effectiveRentId && propertyId) {
+        try {
+          const rentsResp = await rentService.getTenantRents({ property_id: propertyId });
+          // Support multiple possible response shapes
+          const rentsList = rentsResp?.data ?? rentsResp?.data?.data ?? rentsResp?.rents ?? rentsResp;
+          if (Array.isArray(rentsList) && rentsList.length > 0) {
+            effectiveRentId = rentsList[0].id;
+          }
+        } catch (e) {
+          console.warn('Failed to resolve rent by property:', e);
+        }
+      }
+
+      if (!effectiveRentId) {
+        Alert.alert('No Rent Record', 'Unable to find a rent record for this property. Please create a rent or pay from the Rents screen.');
+        setPaymentInProgress(false);
+        setLoading(false);
+        return;
+      }
+
+      // Verify the rent belongs to the current tenant before initiating payment.
+      // `GET /rents/{id}` is not tenant-scoped on the API, so use the tenant-scoped
+      // list endpoint and ensure the resolved rent id appears there.
+      try {
+        const tenantRentsResp = await rentService.getTenantRents({ property_id: propertyId, per_page: 100 });
+        const rentsList = tenantRentsResp?.data ?? tenantRentsResp?.data?.data ?? tenantRentsResp?.rents ?? tenantRentsResp;
+        const found = Array.isArray(rentsList) && rentsList.find(r => Number(r.id) === Number(effectiveRentId));
+
+        if (!found) {
+          // If not found in tenant rents, the rent either doesn't exist or isn't owned by this user.
+          console.warn('Resolved rent id is not in tenant rents:', effectiveRentId);
+          Alert.alert('Invalid Rent', 'The rent record could not be found or you do not have access to it. Please check your rents and try again.');
+          setPaymentInProgress(false);
+          setLoading(false);
+          return;
+        }
+      } catch (e) {
+        console.warn('Error verifying tenant rents for rent id:', effectiveRentId, e);
+        Alert.alert('Invalid Rent', 'The rent record could not be verified. Please check your rents and try again.');
+        setPaymentInProgress(false);
+        setLoading(false);
+        return;
+      }
+
+      // Call service with resolved rent id
+      const debugPayload = { rent_id: effectiveRentId, amount };
+      console.warn('Initiating payment with payload:', debugPayload);
+      const response = await paymentService.initiatePayment(effectiveRentId, amount, null);
+
+      // Normalize possible response shapes
+      const paymentUrlVal =
+        response?.payment_url ||
+        response?.paymentUrl ||
+        response?.payment_link ||
+        response?.paymentLink ||
+        response?.data?.payment_url ||
+        response?.data?.payment_link ||
+        null;
+
+      setPaymentUrl(paymentUrlVal);
+      if (response?.reference || response?.payment_reference || response?.data?.reference) {
+        setPaymentReference(response.reference || response.payment_reference || response.data?.reference);
+      }
 
       if (response?.paymentUrl) {
-        // Open the payment URL in the WebView
-        setPaymentInProgress(true);
+        // Open the payment URL using the robust helper (handles web/native)
+        try {
+          if (Platform.OS === 'web') {
+            setPaymentInProgress(true);
+            // let the web UI handle opening (rendered below)
+          } else {
+            await openUrlWithFallback(response.paymentUrl);
+            setPaymentInProgress(false);
+          }
+        } catch (e) {
+          console.warn('Failed to open payment URL', e);
+          Alert.alert('Error', 'Failed to open payment URL in browser');
+          setPaymentInProgress(false);
+        }
       } else {
         Alert.alert('Error', 'Payment URL is not available. Please try again later.');
         setPaymentInProgress(false);
       }
     } catch (error) {
       console.error('Payment initiation error:', error);
-      Alert.alert('Payment Error', 'An error occurred while initiating the payment. Please try again.');
+      const status = error?.response?.status;
+      if (status === 404) {
+        Alert.alert('Rent Not Found', 'The rent record was not found or you do not have access to it.', [
+          { text: 'Refresh Rents', onPress: () => safeNavigate(navigation, 'MyRents') },
+          { text: 'Contact Support', onPress: () => Linking.openURL('mailto:support@example.com') },
+          { text: 'OK', style: 'cancel' },
+        ]);
+      } else if (status === 429) {
+        const ra = error.response.headers?.['retry-after'];
+        const waitSec = ra ? parseInt(ra, 10) : null;
+        const waitMsg = waitSec ? `Please wait ${waitSec} seconds and try again.` : 'Too many attempts. Please wait and try again later.';
+        Alert.alert('Too Many Attempts', waitMsg, [
+          {
+            text: 'Retry',
+            onPress: () => {
+              const ms = waitSec ? waitSec * 1000 : 5000;
+              setTimeout(() => {
+                // allow retry
+                handleInitiatePayment();
+              }, ms);
+            },
+          },
+          { text: 'Cancel', style: 'cancel' },
+        ]);
+      } else if (status === 422) {
+        const msg = error.response?.data?.message || 'Validation error occurred';
+        const details = error.response?.data?.errors;
+        const detailMsg = details ? Object.values(details).flat().join('\n') : null;
+        Alert.alert('Payment Error', detailMsg ? `${msg}\n\n${detailMsg}` : msg);
+      } else {
+        Alert.alert('Payment Error', 'An error occurred while initiating the payment. Please try again.');
+      }
       setPaymentInProgress(false);
     } finally {
+      isInitiatingRef.current = false;
+      setIsInitiating(false);
       setLoading(false);
     }
   };
-
-  if (paymentInProgress && paymentUrl) {
+  if (paymentInProgress && paymentUrl && Platform.OS === 'web') {
+    // For web, open in a new tab/window and show a redirecting UI
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, styles.center]}>
+        <ActivityIndicator size="large" color="#4CAF50" />
+        <Text style={styles.verifyingText}>Redirecting to payment...</Text>
+        {typeof window !== 'undefined' && (window.open(paymentUrl, '_blank') || WebBrowser.openBrowserAsync(paymentUrl))}
+      </View>
+    );
+  }
+
+  // On native platforms show an embedded WebView for checkout
+  if (paymentInProgress && paymentUrl && Platform.OS !== 'web') {
+    return (
+      <View style={{ flex: 1 }}>
         <View style={styles.webViewHeader}>
-          <TouchableOpacity
-            onPress={() => {
-              Alert.alert(
-                'Cancel Payment',
-                'Are you sure you want to cancel this payment?',
-                [
-                  { text: 'No', style: 'cancel' },
-                  {
-                    text: 'Yes',
-                    onPress: () => {
-                      setPaymentInProgress(false);
-                      setPaymentUrl(null);
-                    },
-                  },
-                ]
-              );
-            }}
-          >
-            <MaterialIcons name="close" size={24} color="#333" />
+          <TouchableOpacity onPress={() => { setPaymentInProgress(false); setPaymentUrl(null); }}>
+            <MaterialIcons name="arrow-back" size={24} color="#333" />
           </TouchableOpacity>
-          <Text style={styles.webViewTitle}>ModemPay - Secure Payment</Text>
-          <TouchableOpacity
-            onPress={() => {
-              // Open in external browser
-              if (paymentUrl) Linking.openURL(paymentUrl).catch(() => {});
-            }}
-            style={{ paddingHorizontal: 8 }}
-          >
-            <Text style={{ color: '#1976D2' }}>Open in Browser</Text>
-          </TouchableOpacity>
+          <Text style={styles.webViewTitle}>Checkout</Text>
           <View style={styles.placeholder} />
         </View>
+        {webviewLoading && (
+          <View style={[styles.center, { padding: 12 }]}>
+            <ActivityIndicator size="large" color="#4CAF50" />
+            <Text style={styles.loadingText}>Opening payment page...</Text>
+          </View>
+        )}
         <WebView
           source={{ uri: paymentUrl }}
-          style={styles.webview}
           onNavigationStateChange={handleWebViewNavigation}
-          startInLoadingState={true}
-          renderLoading={() => (
-            <View style={styles.center}>
-              <ActivityIndicator size="large" color="#4CAF50" />
-              <Text style={styles.loadingText}>Loading secure payment...</Text>
-            </View>
-          )}
+          onLoadStart={() => setWebviewLoading(true)}
+          onLoadEnd={() => setWebviewLoading(false)}
+          startInLoadingState
+          style={styles.webview}
         />
       </View>
     );
@@ -305,6 +611,36 @@ const PaymentScreen = ({ route, navigation }) => {
 
           <View style={styles.divider} />
 
+          {/* Subscription Plans (only shown for subscription flow) */}
+          {route.params?.flow === 'subscription' && (
+            <View style={{ marginBottom: 16 }}>
+              <Text style={[styles.paymentMethodTitle, { marginBottom: 8 }]}>Choose a Plan</Text>
+              {loadingPlans ? (
+                <ActivityIndicator size="small" color="#4CAF50" />
+              ) : (
+                plans.map((plan) => (
+                  <TouchableOpacity
+                    key={plan.id}
+                    style={[
+                      styles.planRow,
+                      selectedPlan?.id === plan.id && styles.planRowSelected,
+                    ]}
+                    onPress={() => handleSelectPlan(plan)}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontWeight: '600', color: '#333' }}>{plan.name}</Text>
+                      <Text style={{ color: '#666', fontSize: 12 }}>{plan.description}</Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={{ fontWeight: '700', color: '#4CAF50' }}>GMD {plan.price}</Text>
+                      <Text style={{ color: '#999', fontSize: 11 }}>{plan.billing_period}</Text>
+                    </View>
+                  </TouchableOpacity>
+                ))
+              )}
+            </View>
+          )}
+
           <Text style={styles.paymentMethodTitle}>Payment Methods</Text>
 
           {paymentChannels.length > 0 ? (
@@ -336,7 +672,7 @@ const PaymentScreen = ({ route, navigation }) => {
           <TouchableOpacity
             style={styles.paymentMethodButton}
             onPress={handleInitiatePayment}
-            disabled={loading}
+            disabled={loading || isInitiating}
           >
             <View style={styles.paymentMethodIcon}>
               <MaterialIcons name="credit-card" size={24} color="#4CAF50" />
@@ -380,9 +716,9 @@ const PaymentScreen = ({ route, navigation }) => {
 
       <View style={styles.actionContainer}>
         <TouchableOpacity
-          style={[styles.payButton, loading && styles.payButtonDisabled]}
+          style={[styles.payButton, (loading || isInitiating) && styles.payButtonDisabled]}
           onPress={handleInitiatePayment}
-          disabled={loading || planExpired}
+          disabled={loading || planExpired || isInitiating}
         >
           {loading ? (
             <ActivityIndicator size="small" color="white" />
@@ -555,6 +891,20 @@ const styles = StyleSheet.create({
     borderColor: '#ddd',
     padding: 12,
     marginBottom: 16,
+  },
+  planRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#eee',
+    backgroundColor: '#fff',
+    marginBottom: 8,
+  },
+  planRowSelected: {
+    borderColor: '#4CAF50',
+    backgroundColor: '#E8F5E9',
   },
   paymentMethodIcon: {
     width: 40,

@@ -66,8 +66,12 @@ const MyPropertiesScreen = ({ navigation }) => {
         Alert.alert('Error', 'This property is missing rent details.');
         return;
       }
-      navigation.navigate('PaymentScreen', {
-        rentId: propertyOrId.id,
+      // First capture amount and due date, then navigate to PaymentScreen
+      // Pass the property id as `propertyId` so the PaymentScreen can resolve
+      // the tenant's rent record for this property (do not treat property id
+      // as a rent id — that caused 404s previously).
+      navigation.navigate('PayRentInput', {
+        propertyId: propertyOrId.id,
         amount: propertyOrId.monthly_rent,
         propertyName: propertyOrId.property_type + ' - ' + (propertyOrId.address || propertyOrId.location_zone?.zone_name || ''),
         dueDate: '',
