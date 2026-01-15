@@ -25,12 +25,14 @@ class SubscriptionPaymentService {
         data: response.data,
       };
     } catch (error) {
-      // Check if user already paid
-      if (error.response?.data?.redirect === 'activate') {
+      // Detect backend response indicating user already has an active subscription
+      const resp = error.response?.data;
+      if (resp?.subscription || (resp?.message && String(resp.message).toLowerCase().includes('already have an active subscription'))) {
         return {
           success: false,
           alreadyPaid: true,
-          message: error.response.data.message,
+          message: resp?.message || 'You already have an active subscription',
+          subscription: resp?.subscription || null,
         };
       }
 
@@ -130,21 +132,42 @@ class SubscriptionPaymentService {
     // Step 1: Initiate payment
     const initResult = await this.initiatePayment(planId, 'modempay', phone);
 
+    // Handle backend indicating an existing active subscription even when returned as 200
     if (!initResult.success) {
       if (initResult.alreadyPaid) {
-        // User already paid, activate directly
-        return this.activateSubscription();
+        return {
+          success: false,
+          alreadyPaid: true,
+          message: initResult.message,
+          subscription: initResult.subscription || null,
+        };
       }
+
       return initResult;
     }
 
-    const { payment_url, reference, plan } = initResult.data.payment;
+    // Some backend responses may return 200 with an 'already_subscribed' flag
+    const respData = initResult.data || {};
+    if (respData.already_subscribed || respData.already_paid || (respData.subscription && respData.subscription.status === 'active')) {
+      return {
+        success: false,
+        alreadyPaid: true,
+        message: respData.message || 'You already have an active subscription',
+        subscription: respData.subscription || null,
+      };
+    }
+
+    // Normal initiation path expects a payment payload
+    const payment = respData.payment || {};
+    const payment_url = payment.payment_url || payment.paymentUrl || respData.payment_url;
+    const reference = payment.reference || payment.payment_reference || respData.reference;
+    const plan = respData.plan || payment.plan || respData.payment?.plan || null;
 
     return {
       success: true,
       paymentUrl: payment_url,
       reference,
-      plan, // Include full plan details
+      plan,
       message: 'Payment initiated. User should be redirected to payment gateway.',
     };
   }

@@ -14,9 +14,10 @@ import {
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
 import { authService, subscriptionService } from '../services';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 import { parseApiError } from '../utils/errorHandler';
 
-const LoginScreen = ({ navigation }) => {
+const LoginScreen = ({ navigation, onLoginSuccess }) => {
   const [loginType, setLoginType] = useState('email'); // 'email' or 'phone'
   const [emailOrPhone, setEmailOrPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -27,6 +28,29 @@ const LoginScreen = ({ navigation }) => {
 
   const setUser = useAuthStore((state) => state.setUser);
   const setToken = useAuthStore((state) => state.setToken);
+
+  const ensureNavigate = (name, params) => {
+    try {
+      if (isReadyRef.current) {
+        navigate(name, params);
+        return;
+      }
+
+      let attempts = 0;
+      const maxAttempts = 12;
+      const interval = setInterval(() => {
+        attempts += 1;
+        if (isReadyRef.current) {
+          clearInterval(interval);
+          navigate(name, params);
+        } else if (attempts >= maxAttempts) {
+          clearInterval(interval);
+        }
+      }, 250);
+    } catch (e) {
+      console.warn('ensureNavigate failed', e?.message || e);
+    }
+  };
 
   const handleLogin = async () => {
     try {
@@ -50,15 +74,38 @@ const LoginScreen = ({ navigation }) => {
       // Store token (await to ensure it's saved to SecureStore)
       if (response.token) {
         await setToken(response.token, rememberMe);
+        console.debug('LoginScreen: setToken called (remember=' + rememberMe + ')');
       }
 
       // Store user data
       if (response.user) {
         setUser(response.user);
+        console.debug('LoginScreen: setUser called', response.user?.id ? `id=${response.user.id}` : response.user);
       }
 
-      // Don't navigate - the RootNavigator will automatically switch to Main
-      // when it detects the token and user in the store
+      // After login, first navigate to Home immediately, then check subscription
+
+      // Navigate to Home first (login -> Home)
+      ensureNavigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+
+      // Then check subscription status and redirect to PlanSelection if unsubscribed
+      try {
+        const status = await subscriptionService.checkStatus();
+        const hasActive = status?.has_active_subscription || (response?.user?.subscription && response.user.subscription.status === 'active');
+        // Notify parent of login success with accurate subscription status
+        if (typeof onLoginSuccess === 'function') {
+          try { onLoginSuccess(response.token, !!hasActive); } catch (e) { /* ignore */ }
+        }
+        if (!hasActive) {
+          ensureNavigate('PlanSelection');
+        }
+      } catch (e) {
+        if (typeof onLoginSuccess === 'function') {
+          try { onLoginSuccess(response.token, false); } catch (er) { /* ignore */ }
+        }
+        // If check fails, conservatively send user to PlanSelection
+          ensureNavigate('PlanSelection');
+      }
 
     } catch (err) {
       const errorMessage = parseApiError(err);
@@ -246,7 +293,7 @@ const LoginScreen = ({ navigation }) => {
         <View style={styles.signUpContainer}>
           <Text style={styles.signUpText}>Don't have an account? </Text>
           <TouchableOpacity
-            onPress={() => navigation.navigate('Register')}
+            onPress={() => ensureNavigate('Register')}
             disabled={loading}
           >
             <Text style={styles.signUpLink}>Sign Up</Text>

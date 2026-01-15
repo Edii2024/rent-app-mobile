@@ -8,8 +8,10 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import subscriptionService from '../services/subscriptionService';
+import { subscriptionService } from '../services';
+import { useAuthStore } from '../store';
 import api from '../services/api';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 const PaymentSuccessScreen = () => {
   const navigation = useNavigation();
@@ -18,14 +20,49 @@ const PaymentSuccessScreen = () => {
 
   const [loading, setLoading] = useState(true);
   const [verificationComplete, setVerificationComplete] = useState(false);
+  const { user, token } = useAuthStore((s) => ({ user: s.user, token: s.token }));
 
   useEffect(() => {
     verifyPaymentAndSubscription();
   }, []);
 
+  const navigateToHome = () => {
+    try {
+      // Try straightforward Home navigation
+      navigation.navigate('Home');
+      return;
+    } catch (e) {}
+
+    try {
+      navigation.getParent?.()?.navigate('Home');
+      return;
+    } catch (e) {}
+
+    try {
+      navigation.navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+      return;
+    } catch (e) {}
+
+    try {
+      if (isReadyRef.current) {
+        navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+        return;
+      }
+    } catch (e) {}
+
+    try { navigation.popToTop && navigation.popToTop(); } catch (e) {}
+  };
+
   const verifyPaymentAndSubscription = async () => {
     try {
       setLoading(true);
+
+      // If we don't have both identifiers, skip the server-side verify and poll status directly.
+      if (!transactionId || !subscriptionId) {
+        await pollSubscriptionStatus();
+        return;
+      }
+
       const verifyResponse = await api.post('/payments/verify', {
         transaction_id: transactionId,
         subscription_id: subscriptionId,
@@ -41,8 +78,15 @@ const PaymentSuccessScreen = () => {
         'Verification Failed',
         'We received your payment but encountered an issue. Please contact support.',
         [
-          { text: 'Check Status', onPress: () => navigation.navigate('SubscriptionStatus') },
-          { text: 'Go to Properties', style: 'cancel', onPress: () => navigation.navigate('Properties') },
+          { text: 'Check Status', onPress: () => handleManualCheck() },
+          { text: 'Go to Properties', style: 'cancel', onPress: () => {
+              if (token && user) {
+                navigateToHome();
+              } else {
+                try { useAuthStore.getState().logout && useAuthStore.getState().logout(); } catch (e) { navigation.navigate('Login'); }
+              }
+            }
+          },
         ]
       );
     } finally {
@@ -57,14 +101,23 @@ const PaymentSuccessScreen = () => {
     const poll = async () => {
       attempts++;
       try {
-        const statusResult = await subscriptionService.checkStatus();
-        if (statusResult.success && statusResult.data.has_active_subscription) {
-          setVerificationComplete(true);
-          Alert.alert('Success!', 'Your subscription is now active. You can now access all properties.', [
-            { text: 'Browse Properties', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Properties' }] }) },
-          ]);
-          return;
-        }
+          const statusResult = await subscriptionService.checkStatus();
+          const data = statusResult?.data || statusResult || {};
+          const subscriptionObj = data?.subscription || data;
+          if (subscriptionObj && subscriptionObj.status === 'active') {
+            setVerificationComplete(true);
+            Alert.alert('Success!', 'Your subscription is now active. You can now access all properties.', [
+                { text: 'Browse Properties', onPress: () => {
+                        if (token && user) {
+                          navigateToHome();
+                        } else {
+                          try { useAuthStore.getState().logout && useAuthStore.getState().logout(); } catch (e) { navigation.navigate('Login'); }
+                        }
+                      }
+                    },
+            ]);
+            return;
+          }
 
         if (attempts >= maxAttempts) {
           throw new Error('Subscription activation timeout');
@@ -115,7 +168,16 @@ const PaymentSuccessScreen = () => {
         </View>
       )}
 
-      <TouchableOpacity style={styles.propertiesButton} onPress={() => navigation.navigate('Properties')}>
+      <TouchableOpacity
+        style={styles.propertiesButton}
+        onPress={() => {
+          if (token && user) {
+            navigateToHome();
+          } else {
+            try { useAuthStore.getState().logout && useAuthStore.getState().logout(); } catch (e) { navigation.navigate('Login'); }
+          }
+        }}
+      >
         <Text style={styles.propertiesButtonText}>Go to Properties</Text>
       </TouchableOpacity>
 

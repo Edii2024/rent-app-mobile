@@ -1,12 +1,42 @@
 import api from './api';
 
+// Local cache to reduce repeated subscription status checks
+const CACHE_TTL = 60 * 1000; // 60s
+let _cache = { data: null, ts: 0, inFlight: null };
+
 const subscriptionService = {
   // Check subscription status
   checkStatus: async () => {
     try {
-      const response = await api.get('/subscription/status');
-      return { success: true, data: response.data };
+      const now = Date.now();
+      if (_cache.data && (now - _cache.ts) < CACHE_TTL) return { success: true, data: _cache.data };
+
+      if (_cache.inFlight) {
+        const res = await _cache.inFlight;
+        return { success: true, data: res };
+      }
+
+      _cache.inFlight = api.get('/subscription/status')
+        .then((res) => {
+          _cache.data = res.data;
+          _cache.ts = Date.now();
+          _cache.inFlight = null;
+          return res.data;
+        })
+        .catch((err) => {
+          _cache.inFlight = null;
+          throw err;
+        });
+
+      const data = await _cache.inFlight;
+      return { success: true, data };
     } catch (error) {
+      // Quietly handle auth/subscription responses so UI can decide what to do
+      if (error.response?.status === 401) return { success: false, error: 'Unauthenticated', code: 401, data: null };
+      if (error.response?.status === 401 || error.response?.data?.requires_auth) {
+        return { success: false, error: 'Subscription required', code: 401, data: error.response?.data };
+      }
+      // Log unexpected errors
       console.error('Subscription status check failed:', error?.response?.data || error.message);
       return { success: false, error: error.message, data: null };
     }

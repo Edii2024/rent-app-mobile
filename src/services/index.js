@@ -1,10 +1,23 @@
 import api from './api';
+import subscriptionPaymentService from './subscriptionPaymentService';
 import * as SecureStore from 'expo-secure-store';
 import { logError } from '../utils/errorHandler';
 
+// In-memory cache for subscription status to avoid frequent 402/401 checks
+const SUBSCRIPTION_CACHE_TTL = 60 * 1000; // 60 seconds
+let _subscriptionCache = {
+  data: null,
+  ts: 0,
+  inFlight: null,
+};
+
+const invalidateSubscriptionCache = () => {
+  _subscriptionCache = { data: null, ts: 0, inFlight: null };
+};
+
 const handleServiceError = (error, context) => {
-  // Don't log 402 (Payment Required) errors as they're expected and handled by UI
-  if (error.response?.status === 402 || error.response?.data?.requires_subscription) {
+  // Don't log 401 (Unauthorized) errors as they're expected and handled by UI
+  if (error.response?.status === 401 || error.response?.data?.requires_auth) {
     // Silently throw for UI to handle
     throw error;
   }
@@ -87,13 +100,45 @@ export const propertyService = {
   // Check subscription status (alias for mobile code expecting PropertyAPI.checkSubscriptionStatus)
   checkSubscriptionStatus: async () => {
     try {
-      const response = await api.get('/subscription/status');
-      return response.data;
+      const now = Date.now();
+      // Serve from cache if fresh
+      if (_subscriptionCache.data && (now - _subscriptionCache.ts) < SUBSCRIPTION_CACHE_TTL) {
+        return _subscriptionCache.data;
+      }
+
+      // If there's an in-flight request, reuse it
+      if (_subscriptionCache.inFlight) return await _subscriptionCache.inFlight;
+
+      _subscriptionCache.inFlight = api.get('/subscription/status')
+        .then((res) => {
+          _subscriptionCache.data = res.data;
+          _subscriptionCache.ts = Date.now();
+          _subscriptionCache.inFlight = null;
+          return res.data;
+        })
+        .catch((err) => {
+          _subscriptionCache.inFlight = null;
+          throw err;
+        });
+
+      return await _subscriptionCache.inFlight;
     } catch (error) {
       // If unauthorized, return safe default
       if (error.response?.status === 401) return { has_active_subscription: false };
+      // If server reports auth/subscription required, return that shape so callers can react
+      if (error.response?.status === 401 || error.response?.data?.requires_auth) {
+        return { has_active_subscription: false, requires_auth: true, data: error.response?.data };
+      }
       handleServiceError(error, 'propertyService.checkSubscriptionStatus');
     }
+  },
+  
+  // Clear subscription cache (called after payment completion)
+  clearSubscriptionCache: () => {
+    _subscriptionCache.data = null;
+    _subscriptionCache.ts = 0;
+    _subscriptionCache.inFlight = null;
+    console.log('🔄 Subscription cache cleared');
   },
 };
 
@@ -348,10 +393,20 @@ export const authService = {
       
       // Store auth tokens in secure storage
       if (response.data.token) {
-        await SecureStore.setItemAsync('auth_token', response.data.token);
+        try {
+          await SecureStore.setItemAsync('auth_token', response.data.token);
+          console.debug('authService.register: saved auth_token to SecureStore');
+        } catch (e) {
+          console.warn('authService.register: failed to save auth_token', e?.message || e);
+        }
       }
       if (response.data.refresh_token) {
-        await SecureStore.setItemAsync('refresh_token', response.data.refresh_token);
+        try {
+          await SecureStore.setItemAsync('refresh_token', response.data.refresh_token);
+          console.debug('authService.register: saved refresh_token to SecureStore');
+        } catch (e) {
+          console.warn('authService.register: failed to save refresh_token', e?.message || e);
+        }
       }
       
       return response.data;
@@ -367,15 +422,25 @@ export const authService = {
       
       // Store auth tokens in secure storage when requested
       if (remember && response.data.token) {
-        await SecureStore.setItemAsync('auth_token', response.data.token);
+        try {
+          await SecureStore.setItemAsync('auth_token', response.data.token);
+          console.debug('authService.login: saved auth_token to SecureStore');
+        } catch (e) {
+          console.warn('authService.login: failed to save auth_token', e?.message || e);
+        }
       } else if (!remember) {
-        await SecureStore.deleteItemAsync('auth_token');
+        try { await SecureStore.deleteItemAsync('auth_token'); } catch (e) {}
       }
 
       if (remember && response.data.refresh_token) {
-        await SecureStore.setItemAsync('refresh_token', response.data.refresh_token);
+        try {
+          await SecureStore.setItemAsync('refresh_token', response.data.refresh_token);
+          console.debug('authService.login: saved refresh_token to SecureStore');
+        } catch (e) {
+          console.warn('authService.login: failed to save refresh_token', e?.message || e);
+        }
       } else if (!remember) {
-        await SecureStore.deleteItemAsync('refresh_token');
+        try { await SecureStore.deleteItemAsync('refresh_token'); } catch (e) {}
       }
       
       return response.data;
@@ -453,76 +518,14 @@ export const authService = {
   },
 };
 
-// Mock subscription plans (fallback when backend is not ready)
-const MOCK_SUBSCRIPTION_PLANS = {
-  plans: [
-    {
-      id: 1,
-      name: 'Basic',
-      price: 9.99,
-      currency: 'USD',
-      billing_cycle: 'monthly',
-      features: [
-        'Post up to 5 properties',
-        'Basic property listing',
-        'Email support',
-        'Valid for 30 days',
-      ],
-      max_properties: 5,
-      duration_days: 30,
-      is_popular: false,
-    },
-    {
-      id: 2,
-      name: 'Professional',
-      price: 24.99,
-      currency: 'USD',
-      billing_cycle: 'monthly',
-      features: [
-        'Post up to 20 properties',
-        'Featured listings',
-        'Priority email support',
-        'Analytics dashboard',
-        'Valid for 30 days',
-      ],
-      max_properties: 20,
-      duration_days: 30,
-      is_popular: true,
-    },
-    {
-      id: 3,
-      name: 'Enterprise',
-      price: 49.99,
-      currency: 'USD',
-      billing_cycle: 'monthly',
-      features: [
-        'Unlimited properties',
-        'Premium featured listings',
-        '24/7 priority support',
-        'Advanced analytics',
-        'API access',
-        'Valid for 30 days',
-      ],
-      max_properties: -1, // unlimited
-      duration_days: 30,
-      is_popular: false,
-    },
-  ],
-};
-
 // Subscription Service
 export const subscriptionService = {
   // Get available plans
-  getPlans: async () => {
+  getPlans: async (filters = {}) => {
     try {
-      const response = await api.get('/subscriptions/plans');
+      const response = await api.get('/subscriptions/plans', { params: filters });
       return response.data;
     } catch (error) {
-      // If backend route not found (404), not authenticated (401), or network error, use mock data
-      if (error.response?.status === 404 || error.response?.status === 401 || !error.response) {
-        console.warn('Backend subscription endpoint not available, using mock data');
-        return MOCK_SUBSCRIPTION_PLANS;
-      }
       handleServiceError(error, 'subscriptionService.getPlans');
     }
   },
@@ -531,27 +534,10 @@ export const subscriptionService = {
   subscribeToPlan: async (subscriptionData) => {
     try {
       const response = await api.post('/subscriptions/subscribe', subscriptionData);
+      // Subscription changed - invalidate cache so callers will fetch fresh status
+      try { invalidateSubscriptionCache(); } catch (e) { /* ignore */ }
       return response.data;
     } catch (error) {
-      // If backend route not found (404), not authenticated (401), or network error, use mock response
-      if (error.response?.status === 404 || error.response?.status === 401 || !error.response) {
-        console.warn('Backend subscription endpoint not available, using mock subscription');
-        const selectedPlan = MOCK_SUBSCRIPTION_PLANS.plans.find(
-          plan => plan.id === subscriptionData.plan_id
-        );
-        return {
-          subscription: {
-            id: Date.now(),
-            plan_id: subscriptionData.plan_id,
-            plan_name: selectedPlan?.name || 'Unknown',
-            status: 'active',
-            start_date: new Date().toISOString(),
-            end_date: new Date(Date.now() + (selectedPlan?.duration_days || 30) * 24 * 60 * 60 * 1000).toISOString(),
-            max_properties: selectedPlan?.max_properties || 5,
-            is_mock: true,
-          },
-        };
-      }
       handleServiceError(error, 'subscriptionService.subscribeToPlan');
     }
   },
@@ -574,12 +560,30 @@ export const subscriptionService = {
   // Check subscription status (mobile-friendly endpoint)
   checkStatus: async () => {
     try {
-      const response = await api.get('/subscription/status');
-      return response.data;
+      const now = Date.now();
+      if (_subscriptionCache.data && (now - _subscriptionCache.ts) < SUBSCRIPTION_CACHE_TTL) {
+        return _subscriptionCache.data;
+      }
+
+      if (_subscriptionCache.inFlight) return await _subscriptionCache.inFlight;
+
+      _subscriptionCache.inFlight = api.get('/subscription/status')
+        .then((res) => {
+          _subscriptionCache.data = res.data;
+          _subscriptionCache.ts = Date.now();
+          _subscriptionCache.inFlight = null;
+          return res.data;
+        })
+        .catch((err) => {
+          _subscriptionCache.inFlight = null;
+          throw err;
+        });
+
+      return await _subscriptionCache.inFlight;
     } catch (error) {
-      // On error, return a safe default shape
-      if (error.response?.status === 401) {
-        return { has_active_subscription: false };
+      if (error.response?.status === 401) return { has_active_subscription: false };
+      if (error.response?.status === 401 || error.response?.data?.requires_auth) {
+        return { has_active_subscription: false, requires_auth: true, data: error.response?.data };
       }
       handleServiceError(error, 'subscriptionService.checkStatus');
     }
@@ -632,8 +636,13 @@ export const subscriptionService = {
       const base = (api.defaults && api.defaults.baseURL) ? api.defaults.baseURL.replace(/\/$/, '') : '';
       const payload = Object.assign({}, paymentData, {
         callback_url: paymentData.callback_url || (base + '/subscription-payments/webhook'),
-        return_url: paymentData.return_url || 'rentapp://payment/success',
-        cancel_url: paymentData.cancel_url || 'rentapp://payment/cancel',
+        // Prefer a secure HTTPS return page the server can control. The server will
+        // attempt to deep-link into the app but will fall back to an HTTPS page
+        // that posts a message into the WebView. This avoids failing redirects when
+        // the app is not installed or when testing in a browser/Expo Go.
+        // Use the static public return page created on the backend for consistent behavior.
+        return_url: paymentData.return_url || (base + '/payment-return.html'),
+        cancel_url: paymentData.cancel_url || (base + '/payment-return.html?status=cancelled'),
       });
 
       const response = await api.post('/subscription-payments/initiate', payload);
@@ -657,6 +666,8 @@ export const subscriptionService = {
   activateSubscription: async () => {
     try {
       const response = await api.post('/subscription-payments/activate');
+      // Activation changed subscription state; invalidate cache
+      try { invalidateSubscriptionCache(); } catch (e) { /* ignore */ }
       return response.data;
     } catch (error) {
       handleServiceError(error, 'subscriptionService.activateSubscription');
@@ -673,6 +684,9 @@ export const subscriptionService = {
     }
   },
 };
+
+// Export subscription payment helper
+export { subscriptionPaymentService };
 
 // Property Posting Service (Plan-based)
 export const propertyPostingService = {

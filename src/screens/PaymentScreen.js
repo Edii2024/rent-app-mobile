@@ -16,8 +16,16 @@ import openUrlWithFallback from '../utils/openUrlWithFallback';
 import { MaterialIcons } from '@expo/vector-icons';
 import { paymentService, rentService } from '../services';
 import { useAuthStore } from '../store';
-import { subscriptionService } from '../services';
+// subscriptionService disabled; using local stub
+const subscriptionService = {
+  getPlans: async () => [],
+  initiateSubscriptionPayment: async () => ({ success: false }),
+  getCurrentSubscription: async () => ({ subscription: null }),
+  verifySubscriptionPayment: async () => ({ success: false }),
+  activateSubscription: async () => ({}),
+};
 import NawecUnitPreview from '../components/NawecUnitPreview';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 const PaymentScreen = ({ route, navigation }) => {
   const { rentId, propertyId, amount, propertyName, dueDate, period } = route.params || {};
@@ -197,8 +205,10 @@ const PaymentScreen = ({ route, navigation }) => {
             Alert.alert('Subscription Active', 'Your subscription is now active.', [
               {
                 text: 'View Properties',
-                onPress: () =>
-                  navigation.reset({ index: 0, routes: [{ name: 'Properties' }] }),
+                onPress: () => {
+                  try { navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } }); }
+                  catch (e) { try { navigation.navigate('HomeBase'); } catch (e2) { navigation.popToTop && navigation.popToTop(); } }
+                },
               },
             ]);
             return;
@@ -274,18 +284,18 @@ const PaymentScreen = ({ route, navigation }) => {
       if (status && status.toLowerCase() === 'completed' && txId) {
         // Treat as success: attempt verification with backend using transaction id
         (async () => {
-          try {
-            setPaymentInProgress(false);
-            setPaymentUrl(null);
-            // Try verification; subscriptionService should accept transaction id or reference
-            const verify = await subscriptionService.verifySubscriptionPayment(txId);
-            const verified = verify?.status === 'success' || verify?.message === 'Payment verified successfully' || verify?.status === 'successful' || verify?.success === true;
-            if (verified) {
-              // Activate and navigate to properties
-              try { await subscriptionService.activateSubscription(); } catch (e) { /* ignore if activation not needed here */ }
-              navigation.reset({ index: 0, routes: [{ name: 'Properties' }] });
-              return;
-            }
+              try {
+                setPaymentInProgress(false);
+                setPaymentUrl(null);
+                // Try verification; subscriptionService should accept transaction id or reference
+                const verify = await subscriptionService.verifySubscriptionPayment(txId);
+                const verified = verify?.status === 'success' || verify?.message === 'Payment verified successfully' || verify?.status === 'successful' || verify?.success === true;
+                if (verified) {
+                  // Activate and navigate to properties
+                  try { await subscriptionService.activateSubscription(); } catch (e) { /* ignore */ }
+                  try { navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } }); return; }
+                  catch (e) { try { navigation.navigate('HomeBase'); return; } catch (e2) { navigation.popToTop && navigation.popToTop(); return; } }
+                }
 
             // If verification failed, fall back to generic handler
             onPaymentFailed();

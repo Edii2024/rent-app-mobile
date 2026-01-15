@@ -8,21 +8,53 @@ export const useAuthStore = create((set) => ({
   error: null,
   subscription: null,
 
-  setUser: (user) => set({ user }),
+  setUser: async (user, persist = true) => {
+    set({ user });
+    if (persist && user) {
+      try {
+        await SecureStore.setItemAsync('user_data', JSON.stringify(user));
+        console.debug('useAuthStore.setUser: user_data saved to SecureStore');
+      } catch (e) {
+        console.warn('useAuthStore.setUser: failed to save user_data', e?.message || e);
+      }
+    }
+  },
   setToken: async (token, persist = true) => {
     // Optionally persist token; useful for remember-me toggle
     if (token && persist) {
-      await SecureStore.setItemAsync('auth_token', token);
+      try {
+        await SecureStore.setItemAsync('auth_token', token);
+        console.debug('useAuthStore.setToken: auth_token saved to SecureStore');
+      } catch (e) {
+        console.warn('useAuthStore.setToken: failed to save auth_token', e?.message || e);
+      }
     } else {
-      await SecureStore.deleteItemAsync('auth_token');
+      try {
+        await SecureStore.deleteItemAsync('auth_token');
+        console.debug('useAuthStore.setToken: auth_token removed from SecureStore');
+      } catch (e) {
+        console.warn('useAuthStore.setToken: failed to delete auth_token', e?.message || e);
+      }
     }
     set({ token });
   },
   setLoading: (isLoading) => set({ isLoading }),
   setError: (error) => set({ error }),
-  setSubscription: (subscription) => set({ subscription }),
+  setSubscription: async (subscription, persist = true) => {
+    set({ subscription });
+    if (persist && subscription) {
+      try {
+        await SecureStore.setItemAsync('subscription_data', JSON.stringify(subscription));
+        console.debug('useAuthStore.setSubscription: subscription_data saved to SecureStore');
+      } catch (e) {
+        console.warn('useAuthStore.setSubscription: failed to save subscription_data', e?.message || e);
+      }
+    }
+  },
   logout: async () => {
     await SecureStore.deleteItemAsync('auth_token');
+    try { await SecureStore.deleteItemAsync('user_data'); } catch (e) {}
+    try { await SecureStore.deleteItemAsync('subscription_data'); } catch (e) {}
     set({ user: null, token: null, subscription: null });
   },
 }));

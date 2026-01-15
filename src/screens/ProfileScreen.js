@@ -9,7 +9,12 @@ import {
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
-import { subscriptionService, paymentService } from '../services';
+import { paymentService } from '../services';
+
+const subscriptionService = {
+  getCurrentSubscription: async () => ({ subscription: null }),
+  checkStatus: async () => ({ has_active_subscription: false }),
+};
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 

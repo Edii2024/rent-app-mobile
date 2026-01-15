@@ -8,6 +8,7 @@ import {
   FlatList,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { navigateToPropertyDetail } from '../navigation/NavigationService';
 
 const PropertyCard = ({ property, onPress, isFavorite, onFavoritePress }) => {
   if (!property) return null; // guard against undefined items
@@ -23,7 +24,7 @@ const PropertyCard = ({ property, onPress, isFavorite, onFavoritePress }) => {
   return (
     <TouchableOpacity
       style={styles.card}
-      onPress={onPress}
+      onPress={() => navigateToPropertyDetail(property)}
       activeOpacity={0.7}
     >
       {/* Image Container */}
@@ -102,7 +103,10 @@ const PropertyCard = ({ property, onPress, isFavorite, onFavoritePress }) => {
             </Text>
             <Text style={styles.priceLabel}>/month</Text>
           </View>
-          <TouchableOpacity style={styles.viewButton} onPress={onPress}>
+          <TouchableOpacity
+            style={styles.viewButton}
+            onPress={() => navigateToPropertyDetail(property)}
+          >
             <Text style={styles.viewButtonText}>View</Text>
             <MaterialIcons name="arrow-forward" size={16} color="white" />
           </TouchableOpacity>
@@ -127,7 +131,7 @@ const PropertyCard = ({ property, onPress, isFavorite, onFavoritePress }) => {
         {/* ModemPay Button */}
         <TouchableOpacity
           style={styles.payButton}
-          onPress={() => onPress('pay', property)}
+          onPress={() => onPress && onPress('pay', property)}
         >
           <MaterialIcons name="payment" size={20} color="#fff" style={styles.payIcon} />
           <Text style={styles.payButtonText}>Pay Rent (ModemPay)</Text>

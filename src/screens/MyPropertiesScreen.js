@@ -11,9 +11,11 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { propertyPostingService } from '../services';
+const subscriptionService = { checkStatus: async () => ({ has_active_subscription: false }) };
 import { useAuthStore } from '../store';
 import PropertyCard from '../components/PropertyCard';
 import ErrorMessage from '../components/ErrorMessage';
+import { navigateToPropertyDetail, navigate, isReadyRef } from '../navigation/NavigationService';
 
 const MyPropertiesScreen = ({ navigation }) => {
   const { user } = useAuthStore();
@@ -32,7 +34,7 @@ const MyPropertiesScreen = ({ navigation }) => {
       setProperties(Array.isArray(items) ? items : []);
     } catch (err) {
       // Check if error is due to subscription requirement
-      if (err.response?.status === 402 || err.response?.data?.requires_subscription) {
+          if (err.response?.status === 401 || err.response?.data?.requires_auth) {
         setError('subscription_required');
       } else {
         setError('Failed to load your listings');
@@ -66,19 +68,41 @@ const MyPropertiesScreen = ({ navigation }) => {
         Alert.alert('Error', 'This property is missing rent details.');
         return;
       }
-      // First capture amount and due date, then navigate to PaymentScreen
-      // Pass the property id as `propertyId` so the PaymentScreen can resolve
-      // the tenant's rent record for this property (do not treat property id
-      // as a rent id — that caused 404s previously).
-      navigation.navigate('PayRentInput', {
+      // First capture amount and due date, then navigate to PayRentInput.
+      // PayRentInput lives under the Home stack, so route via Main->Home->PayRentInput.
+      const params = {
         propertyId: propertyOrId.id,
         amount: propertyOrId.monthly_rent,
         propertyName: propertyOrId.property_type + ' - ' + (propertyOrId.address || propertyOrId.location_zone?.zone_name || ''),
         dueDate: '',
         period: '',
-      });
+      };
+
+      try {
+        navigation.getParent?.()?.navigate?.('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+        return;
+      } catch (e) {}
+
+      try {
+        navigation.navigate('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+        return;
+      } catch (e) {}
+
+      try {
+        if (isReadyRef.current) {
+          navigate('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+          return;
+        }
+      } catch (e) {}
+
+      Alert.alert('Navigation error', 'Unable to open payment input screen.');
     } else {
-      navigation.navigate('PropertyDetail', { id: propertyOrId });
+      try {
+        const id = propertyOrId?.id ?? propertyOrId;
+        navigateToPropertyDetail(id, 'Home');
+      } catch (err) {
+        console.error('Navigation error to PropertyDetail:', err);
+      }
     }
   };
 
@@ -187,7 +211,7 @@ const MyPropertiesScreen = ({ navigation }) => {
           <View style={styles.cardWrapper}>
             <PropertyCard
               property={item}
-              onPress={handleCardPress}
+              onPress={(action, propertyOrId) => handleCardPress(action, propertyOrId ?? item)}
               isFavorite={false}
               onFavoritePress={() => {}}
             />

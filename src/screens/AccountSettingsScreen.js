@@ -34,7 +34,35 @@ const AccountSettingsScreen = () => {
   const handleSaveProfile = async () => {
     try {
       setSavingProfile(true);
-      const updated = await authService.updateProfile({ name, email, phone });
+      // Normalize phone: remove non-digit characters
+      let normalizedPhone = phone ? String(phone).trim() : '';
+      const digits = normalizedPhone.replace(/\D/g, '');
+
+      if (digits.length === 0) {
+        // allow empty phone but warn when saving if empty
+        normalizedPhone = '';
+      } else if (digits.length >= 7 && digits.length <= 15) {
+        // Heuristic: if local Gambian number (8 digits) and no country code, prefix +220
+        if (!normalizedPhone.startsWith('+')) {
+          if (digits.length === 8) {
+            normalizedPhone = '+220' + digits;
+          } else if (digits.startsWith('220')) {
+            normalizedPhone = '+' + digits;
+          } else if (normalizedPhone.startsWith('0')) {
+            // drop leading 0 and prefix +220
+            normalizedPhone = '+220' + digits.replace(/^0+/, '');
+          } else {
+            // default: prefix + if missing country code
+            normalizedPhone = '+' + digits;
+          }
+        }
+      } else {
+        Alert.alert('Invalid phone', 'Please enter a valid phone number (7-15 digits).');
+        setSavingProfile(false);
+        return;
+      }
+
+      const updated = await authService.updateProfile({ name, email, phone: normalizedPhone });
       if (updated?.user) {
         setUser(updated.user);
       }

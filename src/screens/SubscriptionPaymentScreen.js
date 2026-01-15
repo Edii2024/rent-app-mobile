@@ -1,496 +1,337 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   StyleSheet,
+  ActivityIndicator,
+  Alert,
+  BackHandler,
   Text,
   TouchableOpacity,
-  Alert,
-  ActivityIndicator,
-  Platform,
-  Linking,
 } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
-import openUrlWithFallback from '../utils/openUrlWithFallback';
-import { subscriptionService } from '../services';
+import WebView from 'react-native-webview';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
-import { parseApiError } from '../utils/errorHandler';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
+import { subscriptionPaymentService, subscriptionService } from '../services';
+import { Linking } from 'react-native';
 
-// No native WebView for external gateways: we open external browser instead
+const SubscriptionPaymentScreen = () => {
+  const navigation = useNavigation();
+  const route = useRoute();
+  const webViewRef = useRef(null);
 
-const SubscriptionPaymentScreen = ({ route, navigation }) => {
-  // Accept multiple possible param names that may come from the backend
-  const params = route.params || {};
-  const paymentUrl = params.paymentUrl || params.payment_link || params.paymentLink || params.payment_url;
-  const reference = params.reference || params.ref || params.metadata?.reference || params.reference_id;
-  const planId = params.planId || params.plan_id;
-  const paymentId = params.paymentId || params.payment_id || params.paymentIntentId;
-  const [loading, setLoading] = useState(false);
+  const { user, setUser } = useAuthStore((state) => ({ user: state.user, setUser: state.setUser }));
+
+  const { paymentUrl, paymentId, reference: routeReference, planId } = route.params || {};
+
+  const [loading, setLoading] = useState(true);
+  const [canGoBack, setCanGoBack] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [webviewLoading, setWebviewLoading] = useState(false);
-  const [showWebView, setShowWebView] = useState(!!paymentUrl);
-  const { setUser, user } = useAuthStore();
+  const [verificationMessage, setVerificationMessage] = useState('');
 
-  const parseQueryParams = (rawUrl) => {
-    try {
-      const q = {};
-      const url = rawUrl.split('?')[1] || '';
-      url.split('&').forEach((pair) => {
-        if (!pair) return;
-        const [k, v] = pair.split('=');
-        q[decodeURIComponent(k || '')] = decodeURIComponent(v || '');
-      });
-      return q;
-    } catch (e) {
-      return {};
+  useEffect(() => {
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (canGoBack && webViewRef.current) {
+        webViewRef.current.goBack();
+        return true;
+      }
+      return false;
+    });
+
+    return () => backHandler.remove();
+  }, [canGoBack]);
+
+  const confirmCancel = () => {
+    Alert.alert('Cancel Payment', 'Are you sure you want to cancel this payment?', [
+      { text: 'No', style: 'cancel' },
+      { text: 'Yes', style: 'destructive', onPress: () => navigation.goBack() },
+    ]);
+  };
+
+  const handleNavigationStateChange = (navState) => {
+    const { url, canGoBack: canGoBackState } = navState;
+    setCanGoBack(canGoBackState);
+
+    // Detect obvious success patterns and route to verification
+    if (
+      url.includes('/payments/success') ||
+      url.includes('/payment/success') ||
+      url.includes('payment_status=success') ||
+      url.includes('checkout/success') ||
+      url.includes('completed=true') ||
+      url.includes('transaction_id=')
+    ) {
+      let foundRef = routeReference;
+      try {
+        const parsed = new URL(url);
+        const q = parsed.searchParams;
+        foundRef = foundRef || q.get('transaction_id') || q.get('reference') || q.get('payment_reference') || q.get('tx');
+      } catch (e) {
+        const m = url.match(/transaction_id=([^&]+)/) || url.match(/reference=([^&]+)/);
+        if (m && m[1]) foundRef = decodeURIComponent(m[1]);
+      }
+
+      // Start verification flow
+      verifyPaymentAndActivate(foundRef);
+    }
+
+    if (
+      url.includes('/payments/failed') ||
+      url.includes('payment_status=failed') ||
+      url.includes('canceled=true')
+    ) {
+      Alert.alert('Payment Cancelled', 'Your payment was cancelled. You can try again.', [
+        { text: 'OK', onPress: () => navigation.goBack() },
+      ]);
     }
   };
 
-  const handleWebViewNavigationStateChange = async (navState) => {
-    const url = navState.url || '';
+  const handleShouldStartLoad = (event) => {
+    const { url } = event;
 
-    // Quick checks for known success/failure keywords
-    const lowered = url.toLowerCase();
-    if (lowered.includes('success') || lowered.includes('payment-success') || lowered.includes('status=success')) {
-      setShowWebView(false);
-      await verifyPaymentAndActivate();
-      return;
+    // Allow http/https
+    if (url.startsWith('http://') || url.startsWith('https://')) return true;
+
+    // Intercept app-scheme or known success patterns
+    if (url.includes('payment/success') || url.includes('payments/success') || url.includes('transaction_id=')) {
+      let foundRef = routeReference;
+      try {
+        const parsed = new URL(url);
+        const q = parsed.searchParams;
+        foundRef = foundRef || q.get('transaction_id') || q.get('reference') || q.get('payment_reference') || q.get('tx');
+      } catch (e) {
+        const m = url.match(/transaction_id=([^&]+)/) || url.match(/reference=([^&]+)/);
+        if (m && m[1]) foundRef = decodeURIComponent(m[1]);
+      }
+
+      verifyPaymentAndActivate(foundRef);
+      return false;
     }
 
-    if (lowered.includes('cancel') || lowered.includes('payment-cancelled') || lowered.includes('status=cancel')) {
-      setShowWebView(false);
-      Alert.alert('Payment Cancelled', 'You cancelled the payment. You can try again.', [
+    // Try to open external schemes in OS
+    Linking.canOpenURL(url)
+      .then((supported) => {
+        if (supported) Linking.openURL(url).catch(() => {});
+      })
+      .catch(() => {});
+    return false;
+  };
+
+  // Listen for messages posted by the return page
+  const handleWebViewMessage = (event) => {
+    try {
+      const data = JSON.parse(event.nativeEvent.data);
+      if (data && data.type === 'payment_completed') {
+        const foundRef = data.transactionId || data.paymentId || routeReference;
+        verifyPaymentAndActivate(foundRef);
+      }
+    } catch (e) {
+      // ignore
+    }
+  };
+
+  const verifyPaymentAndActivate = async (refToUse) => {
+    const ref = refToUse || routeReference;
+    if (!ref) {
+      Alert.alert('No reference', 'Payment reference is missing; cannot verify payment.', [
         { text: 'OK', onPress: () => navigation.goBack() },
       ]);
       return;
     }
 
-    // Sometimes providers include a token/reference in query params instead of path
-    const params = parseQueryParams(url);
-    if (params.reference || params.ref || params.payment_reference || params.token) {
-      // If provider redirects back with a reference/token, try verification
-      setShowWebView(false);
-      await verifyPaymentAndActivate();
-    }
-  };
+    setVerifying(true);
+    setVerificationMessage('Verifying payment...');
 
-  // If on web and we opened the payment in a new tab, poll the server for verification
-  useEffect(() => {
-    let mounted = true;
-      if (Platform.OS === 'web' && showWebView && paymentUrl) {
-        // If the popup was already opened by the initiating screen (PlanSelection),
-        // avoid opening another window here to prevent duplicate tabs/popups.
-        const openedByApp = params.openedByApp;
+    try {
+      const result = await subscriptionPaymentService.handleModemPayReturn(ref);
 
-        if (reference) setVerifying(true);
+      if (!result || !result.success) {
+        Alert.alert('Verification Failed', result?.error || 'Payment verification failed.');
+        setVerifying(false);
+        return;
+      }
 
-        if (!openedByApp) {
-          // Open in new tab/window
+      // If backend returned the activated subscription immediately, update user store.
+      if (result.subscription) {
+        try { setUser({ ...user, subscription_plan: result.subscription }); } catch (e) {}
+      } else {
+        // Activation may be queued; poll `getCurrentSubscription` a few times to pick it up.
+        const maxPoll = 6;
+        const pollDelay = 1000; // ms
+        for (let i = 0; i < maxPoll; i += 1) {
           try {
-            if (typeof window !== 'undefined') {
-              window.open(paymentUrl, '_blank');
+            // eslint-disable-next-line no-await-in-loop
+            const cs = await subscriptionService.getCurrentSubscription();
+            const subscriptionObj = cs?.data || cs?.subscription || cs || null;
+            if (subscriptionObj && subscriptionObj.status === 'active') {
+              try { setUser({ ...user, subscription_plan: subscriptionObj }); } catch (e) {}
+              break;
             }
           } catch (e) {
-            // fallback to expo-web-browser (non-blocking)
-            WebBrowser.openBrowserAsync(paymentUrl).catch(() => {});
+            // ignore transient errors and retry
           }
-        }
-
-        // If we have a reference, start polling in background
-        if (reference) {
-          (async () => {
-            const ok = await verifyWithRetries(reference);
-            if (mounted && !ok) {
-              setVerifying(false);
-            }
-          })();
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise((res) => setTimeout(res, pollDelay));
         }
       }
 
-    return () => {
-      mounted = false;
-    };
-  }, [showWebView, paymentUrl, reference]);
+      // Small delay so user sees confirmation
+      await new Promise((res) => setTimeout(res, 800));
 
-  // Listen for deep links (native) in case the payment opened an external browser/app
-  useEffect(() => {
-    const handleUrl = ({ url }) => {
-      if (!url) return;
-      if (url.includes('success') || url.includes('payment-success')) {
-        verifyPaymentAndActivate();
-      }
-      if (url.includes('cancel') || url.includes('payment-cancelled')) {
-        Alert.alert('Payment Cancelled', 'You cancelled the payment.');
-        navigation.goBack();
-      }
-    };
-
-    const subscription = Linking.addEventListener ? Linking.addEventListener('url', handleUrl) : Linking.addListener('url', handleUrl);
-
-    return () => {
-      if (subscription && subscription.remove) subscription.remove();
-      else if (Linking.removeEventListener) Linking.removeEventListener('url', handleUrl);
-    };
-  }, []);
-
-  // Fallback: if we are not showing a WebView (maybe user returned) try verification once
-  useEffect(() => {
-    if (!showWebView && reference) {
-      // small delay to let any navigation settle
-      const t = setTimeout(() => {
-        verifyPaymentAndActivate();
-      }, 800);
-      return () => clearTimeout(t);
-    }
-    return undefined;
-  }, [showWebView, reference]);
-
-  const openInBrowser = async () => {
-    if (!paymentUrl) {
-      console.warn('openInBrowser: missing paymentUrl', { params });
-      Alert.alert('Missing URL', 'Payment URL is not available. Please try again.');
-      return;
-    }
-    try {
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const navigateToHome = () => {
         try {
-          window.open(paymentUrl, '_blank');
+          // Preferred: navigate to Main -> Home -> HomeBase
+          navigation.navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
           return;
-        } catch (innerErr) {
-          // fall through to fallback helper
-        }
-      }
+        } catch (e) {}
 
-      await openUrlWithFallback(paymentUrl);
-    } catch (e) {
-      console.error('openInBrowser: error opening payment URL', e);
-      const message = e?.message || String(e);
-      Alert.alert('Failed to open checkout', `Could not open the payment page: ${message}`);
-    }
-  };
+        try {
+          // If nested, ask parent to perform the same
+          navigation.getParent?.()?.navigate?.('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+          return;
+        } catch (e) {}
 
-  const retryVerification = async () => {
-    if (!reference) {
-      Alert.alert('No Reference', 'Payment reference is missing.');
-      return;
-    }
-    await verifyPaymentAndActivate();
-  };
+        try {
+          // Use global navigation service when available
+          if (isReadyRef.current) {
+            navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+            return;
+          }
+        } catch (e) {}
 
-  const verifyPaymentAndActivate = async () => {
-    try {
-      setVerifying(true);
+        try {
+          // Fallback: pop back
+          navigation.goBack();
+        } catch (e) {}
+      };
 
-      // Verify payment
-      const verifyResult = await subscriptionService.verifySubscriptionPayment(reference);
-
-      if (verifyResult.success || verifyResult.status === 'success') {
-        // Activate subscription
-        const activateResult = await subscriptionService.activateSubscription();
-
-        if (activateResult.subscription) {
-          // Update user with new subscription
-          setUser({
-            ...user,
-            subscription_plan: activateResult.subscription,
-          });
-
-          Alert.alert('✅ Success!', 'Your subscription is now active. Redirecting to properties...', [
-            {
-              text: 'Continue',
-              onPress: () => {
-                // Reset at the root navigator to ensure 'Main' route exists
-                const getRootNav = (nav) => {
-                  let r = nav;
-                  try {
-                    while (r.getParent && r.getParent()) {
-                      const p = r.getParent();
-                      if (!p) break;
-                      r = p;
-                    }
-                  } catch (e) {
-                    // ignore
-                  }
-                  return r;
-                };
-
-                const rootNav = getRootNav(navigation);
-                try {
-                  rootNav.reset({ index: 0, routes: [{ name: 'Main' }] });
-                } catch (e) {
-                  // If reset fails, fallback to local reset
-                  navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
-                }
-
-                // Small delay then open MyProperties under Profile tab
-                setTimeout(() => {
-                  try {
-                    navigation.navigate('Profile', { screen: 'MyProperties' });
-                  } catch (e) {
-                    // Fallback: just go to main screen
-                    console.warn('Navigation to MyProperties failed', e);
-                  }
-                }, 150);
-              },
-            },
-          ]);
-        } else {
-          Alert.alert('Subscription', 'Subscription activated, but could not retrieve details. Returning to main screen.', [
-            { text: 'OK', onPress: () => {
-                const getRootNav = (nav) => {
-                  let r = nav;
-                  try {
-                    while (r.getParent && r.getParent()) {
-                      const p = r.getParent();
-                      if (!p) break;
-                      r = p;
-                    }
-                  } catch (e) {
-                    // ignore
-                  }
-                  return r;
-                };
-                const rootNav = getRootNav(navigation);
-                try { rootNav.reset({ index: 0, routes: [{ name: 'Main' }] }); }
-                catch (e) { navigation.reset({ index: 0, routes: [{ name: 'Main' }] }); }
-              } },
-          ]);
-        }
-      } else {
-        Alert.alert(
-          'Payment Verification',
-          'Your payment is being verified. Please check back shortly.',
-          [
-            {
-              text: 'OK',
-              onPress: () => navigation.goBack(),
-            },
-          ]
-        );
-      }
+      Alert.alert('Success', 'Payment verified and subscription activated.', [
+        { text: 'OK', onPress: navigateToHome },
+      ]);
     } catch (error) {
-      console.error('Verification error:', error);
-      Alert.alert('Verification Failed', parseApiError(error), [
-        {
-          text: 'Retry',
-          onPress: () => verifyPaymentAndActivate(),
-        },
-        {
-          text: 'Back',
-          onPress: () => navigation.goBack(),
-        },
+      console.error('verifyPaymentAndActivate error', error);
+      Alert.alert('Error', 'An error occurred while verifying payment. Please contact support.', [
+        { text: 'OK', onPress: () => navigation.goBack() },
       ]);
     } finally {
       setVerifying(false);
     }
   };
 
-  // Polling helper for web / external browser flows
-  const verifyWithRetries = async (referenceToCheck, maxAttempts = 12, interval = 3000) => {
-    let attempts = 0;
-    while (attempts < maxAttempts) {
-      try {
-        const result = await subscriptionService.verifySubscriptionPayment(referenceToCheck);
-        if (result && (result.success || result.status === 'success')) {
-          // Found success - run the same activation flow used by WebView callback
-          await verifyPaymentAndActivate();
-          return true;
-        }
-      } catch (err) {
-        // If backend returns a 402 or similar expected response, break and let UI handle
-        // Otherwise ignore and retry
-      }
-
-      attempts += 1;
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((res) => setTimeout(res, interval));
-    }
-
-    return false;
-  };
-
-  const pollRef = useRef(false);
-
-  // Aggressive polling: if we have a reference and we're not showing the WebView,
-  // poll the backend frequently to detect completion faster (useful when payment
-  // happens in external browser).
-  useEffect(() => {
-    let cancelled = false;
-
-    const startPolling = async () => {
-      if (!reference || pollRef.current || cancelled) return;
-      pollRef.current = true;
-      setVerifying(true);
-      // Try frequently for ~60 seconds (30 attempts x 2000ms)
-      const ok = await verifyWithRetries(reference, 30, 2000);
-      if (!cancelled) setVerifying(false);
-      pollRef.current = false;
-      if (!ok && !cancelled) {
-        // leave user on verification screen to retry manually
-      }
-    };
-
-    // Start polling when we are not actively displaying the WebView (external flow)
-    if (!showWebView && reference) {
-      startPolling();
-    }
-
-    return () => {
-      cancelled = true;
-      pollRef.current = false;
-    };
-  }, [reference, showWebView]);
-
-  if (verifying) {
-    return (
-      <View style={[styles.container, styles.center]}>
-        <ActivityIndicator size="large" color="#4CAF50" />
-        <Text style={styles.verifyingText}>Verifying your payment...</Text>
-      </View>
-    );
-  }
-
-  if (showWebView && paymentUrl) {
-    // On web, open the payment URL in a new window and show a redirecting screen
-    if (Platform.OS === 'web') {
-      return (
-        <View style={[styles.container, styles.center]}>
-          <ActivityIndicator size="large" color="#4CAF50" />
-          <Text style={styles.verifyingText}>Redirecting to payment...</Text>
-          {typeof window !== 'undefined' && (window.open(paymentUrl, '_blank') || WebBrowser.openBrowserAsync(paymentUrl))}
-        </View>
-      );
-    }
-
-    // On native platforms we open the external browser (handled in useEffect)
-    return (
-      <View style={[styles.container, styles.center]}>
-        <ActivityIndicator size="large" color="#4CAF50" />
-        <Text style={styles.verifyingText}>Opening payment in your browser…</Text>
-        <Text style={{ marginTop: 12, color: '#666', textAlign: 'center' }}>
-          The checkout opens in the system browser. After completing payment you'll be redirected back to the app.
-        </Text>
-        <View style={{ marginTop: 16 }}>
-          <TouchableOpacity onPress={openInBrowser} style={styles.reopenButton}>
-            <Text style={styles.reopenButtonText}>Reopen checkout</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
   return (
-    <View style={[styles.container, styles.center]}>
-      <Text style={styles.title}>Processing Payment</Text>
-      <Text style={{ marginTop: 8, color: '#666' }}>{reference ? `Reference: ${reference}` : ''}</Text>
-      <ActivityIndicator size="large" color="#4CAF50" style={{ marginTop: 12 }} />
-
-      <View style={{ marginTop: 24 }}>
-        {paymentUrl && (
-          <View style={styles.noticeBox}>
-            <Text style={styles.noticeText}>Checkout opened in browser</Text>
-            <TouchableOpacity onPress={openInBrowser} style={styles.reopenButton}>
-              <Text style={styles.reopenButtonText}>Reopen checkout</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-        <TouchableOpacity onPress={openInBrowser} style={styles.actionButton}>
-          <Text style={styles.actionButtonText}>Open payment in browser</Text>
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={confirmCancel} style={styles.cancelButton}>
+          <MaterialIcons name="close" size={22} color="#333" />
         </TouchableOpacity>
-
-        <TouchableOpacity onPress={retryVerification} style={[styles.actionButton, { marginTop: 12 }]}>
-          <Text style={styles.actionButtonText}>Retry verification</Text>
-        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Complete Payment</Text>
+        <View style={{ width: 36 }} />
       </View>
+
+      <WebView
+        ref={webViewRef}
+        source={{ uri: paymentUrl }}
+        style={styles.webview}
+        onShouldStartLoadWithRequest={handleShouldStartLoad}
+        onNavigationStateChange={handleNavigationStateChange}
+        originWhitelist={["http://*", "https://*"]}
+        setSupportMultipleWindows={false}
+        onMessage={handleWebViewMessage}
+        injectedJavaScript={
+          `(function() {
+             function safePost(obj){ try { window.ReactNativeWebView.postMessage(JSON.stringify(obj)); } catch (e) {} }
+             function notify(url) { safePost({ type: 'external_redirect', url: url || window.location.href }); }
+             var pushState = history.pushState;
+             history.pushState = function() { pushState.apply(history, arguments); notify(); };
+             var replaceState = history.replaceState;
+             replaceState.apply = replaceState.apply || function(){};
+             history.replaceState = function() { replaceState.apply(history, arguments); notify(); };
+             window.addEventListener('popstate', function() { notify(); });
+             try { var origOpen = window.open; window.open = function(url) { notify(url); try { return { closed: true }; } catch(e) { return null; } }; } catch (e) {}
+             try { document.addEventListener('click', function(e) { var el = e.target && e.target.closest ? e.target.closest('a') : null; if (!el) return; var href = el.href; if (!href) return; var isHttp = href.indexOf('http://') === 0 || href.indexOf('https://') === 0; if (el.target === '_blank' || !isHttp) { e.preventDefault(); notify(href); } }, true); } catch (e) {}
+             var last = window.location.href; setInterval(function() { if (window.location.href !== last) { last = window.location.href; notify(); } }, 300);
+
+             // Periodically scan document text for common success markers and transaction id patterns
+             var checkSuccess = function(){
+               try {
+                 var text = (document && document.body && document.body.innerText) ? document.body.innerText : '';
+                 if (!text) return;
+                 var lc = text.toLowerCase();
+                 if (lc.indexOf('payment completed') !== -1 || lc.indexOf('status: completed') !== -1 || lc.indexOf('transaction id') !== -1) {
+                   // Try to extract transaction id like MP-2026... or generic 'transaction id: <id>'
+                   var m = text.match(/(MP-[A-Z0-9-]+)/i) || text.match(/transaction id[:\s]*([A-Za-z0-9-_]+)/i) || text.match(/reference[:\s]*([A-Za-z0-9-_]+)/i);
+                   var tx = m && m[1] ? m[1].trim() : null;
+                   safePost({ type: 'payment_completed', transactionId: tx || null, text: (text.substr(0, 300)) });
+                 }
+               } catch (e) { /* ignore */ }
+             };
+             setInterval(checkSuccess, 700);
+           })();`
+        }
+        onLoadStart={() => setLoading(true)}
+        onLoadEnd={() => setLoading(false)}
+        onError={(error) => {
+          console.error('WebView error:', error);
+          Alert.alert('Error', 'Failed to load payment page');
+        }}
+        javaScriptEnabled
+        domStorageEnabled
+        startInLoadingState
+        mixedContentMode="always"
+        cacheEnabled={false}
+        thirdPartyCookiesEnabled
+      />
+
+      {loading && (
+        <View style={styles.loadingOverlay}>
+          <ActivityIndicator size="large" color="#007AFF" />
+          <Text style={styles.loadingText}>Loading payment gateway...</Text>
+        </View>
+      )}
+
+      {verifying && (
+        <View style={styles.verifyingOverlay}>
+          <ActivityIndicator size="large" color="#4CAF50" />
+          <Text style={styles.verifyingText}>{verificationMessage}</Text>
+        </View>
+      )}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
-  center: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  container: { flex: 1, backgroundColor: '#fff' },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingTop: 50,
+    paddingBottom: 12,
+    paddingHorizontal: 12,
+    backgroundColor: '#fff',
     borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-    marginTop: 10,
+    borderBottomColor: '#e0e0e0',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#333',
-  },
-  backButton: {
-    color: '#4CAF50',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  webview: {
-    flex: 1,
-  },
+  headerTitle: { fontSize: 18, fontWeight: '600', textAlign: 'center' },
+  cancelButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  webview: { flex: 1 },
   loadingOverlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(255,255,255,0.9)',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.6)'
   },
-  actionButton: {
-    backgroundColor: '#4CAF50',
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 8,
+  loadingText: { marginTop: 10, fontSize: 16, color: '#666' },
+  verifyingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
     alignItems: 'center',
+    padding: 24,
   },
-  actionButtonText: {
-    color: 'white',
-    fontWeight: '700',
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#333',
-    marginBottom: 16,
-  },
-  verifyingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: '#666',
-  },
-  noticeBox: {
-    backgroundColor: '#fff8e1',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 12,
-    alignItems: 'center',
-  },
-  noticeText: {
-    color: '#665200',
-    marginBottom: 8,
-    fontWeight: '600',
-  },
-  reopenButton: {
-    backgroundColor: '#4CAF50',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 6,
-  },
-  reopenButtonText: {
-    color: 'white',
-    fontWeight: '700',
-  },
+  verifyingText: { marginTop: 12, fontSize: 16, color: '#fff', textAlign: 'center' },
 });
 
 export default SubscriptionPaymentScreen;
+// Export the implemented component

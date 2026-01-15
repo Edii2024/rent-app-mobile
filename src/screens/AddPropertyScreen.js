@@ -142,7 +142,7 @@ const AddPropertyScreen = ({ navigation }) => {
       const errorMsg = parseApiError(err);
       
       // Check if error is due to subscription requirement
-      if (err.response?.status === 402 || err.response?.data?.requires_subscription) {
+        if (err.response?.status === 401 || err.response?.data?.requires_auth) {
         Alert.alert(
           'Subscription Required',
           'You need to subscribe to a plan before you can post properties.',

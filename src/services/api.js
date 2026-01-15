@@ -1,114 +1,111 @@
 import axios from 'axios';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { logError } from '../utils/errorHandler';
-import { parseApiError } from '../utils/errorHandler';
+import { logError, parseApiError } from '../utils/errorHandler';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 // Laravel API Base URL
-// Prefer EXPO_PUBLIC_API_URL if set; otherwise pick platform-safe localhost
 const DEFAULT_LOCAL_URL = Platform.OS === 'android'
-  ? 'http://10.226.134.201:8000/api' // Android emulator loopback
+  ? 'http://10.40.1.119:8000/api'
   : 'http://localhost:8000/api';
 
-// Explicit IP override requested
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.226.134.201:8000/api' || DEFAULT_LOCAL_URL;
+const HOST = process.env.EXPO_PUBLIC_HOST || 'localhost';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || `http://10.40.1.119:8000/api` || DEFAULT_LOCAL_URL;
 
-const api = axios.create({
+const defaultConfig = {
   baseURL: API_BASE_URL,
   timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
-    'Accept': 'application/json',
+    Accept: 'application/json',
   },
-});
+};
 
-// Request interceptor - add auth token
+const api = axios.create(defaultConfig);
+export const apiWithoutAuth = axios.create(defaultConfig);
+
+// Request interceptor - attach auth token when available
 api.interceptors.request.use(
   async (config) => {
     try {
+      // Allow callers to explicitly skip auth for endpoints like /login
+      if (config.skipAuth || config.url?.includes('/login') || config.url?.includes('/register')) {
+        return config;
+      }
+
       const token = await SecureStore.getItemAsync('auth_token');
       if (token) {
+        config.headers = config.headers || {};
         config.headers.Authorization = `Bearer ${token}`;
       }
     } catch (error) {
-      logError(error, 'Request Interceptor');
+      logError(error, 'api.request');
     }
+
     return config;
   },
   (error) => {
-    logError(error, 'Request Interceptor Error');
+    logError(error, 'api.request.error');
     return Promise.reject(error);
   }
 );
 
-// Response interceptor - handle token refresh and errors
+// Response interceptor - parse messages, handle token refresh
 api.interceptors.response.use(
-  (response) => response,
+  (res) => res,
   async (error) => {
-    const originalRequest = error.config;
+    const originalRequest = error.config || {};
 
-    // If server provided a user-facing message or validation errors, prefer that
     if (error.response) {
       try {
         const data = error.response.data;
-        if (data?.message) {
-          error.message = data.message;
-        } else if (data?.errors) {
-          error.message = Object.values(data.errors).flat().join('\n');
-        }
-
-        // Also attach a parsed user message for convenience
+        if (data?.message) error.message = data.message;
+        else if (data?.errors) error.message = Object.values(data.errors).flat().join('\n');
         error.userMessage = parseApiError(error);
       } catch (e) {
-        // ignore parsing issues
+        // ignore
       }
-    }
-
-    logError(error, 'API Response Error');
-
-    // Handle network errors
-    if (!error.response) {
+    } else {
       error.message = 'Network error. Please check your internet connection.';
       return Promise.reject(error);
     }
 
-    // Handle 401 - Unauthorized
+    logError(error, 'api.response');
+
+    // Handle 401: try refresh once
     if (error.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true;
-
       try {
-        // Check if we have a token first
         const authToken = await SecureStore.getItemAsync('auth_token');
-        
-        // If no token exists, user is not authenticated - don't attempt refresh
-        if (!authToken) {
-          logError(new Error('User not authenticated'), 'Unauthenticated Request');
-          return Promise.reject(new Error('User not authenticated. Please login first.'));
-        }
+        if (!authToken) return Promise.reject(error);
 
-        // Attempt to refresh token
         const refreshToken = await SecureStore.getItemAsync('refresh_token');
-        
-        if (!refreshToken) {
-          throw new Error('No refresh token available');
+        if (!refreshToken) return Promise.reject(error);
+
+        const resp = await axios.post(`${API_BASE_URL}/auth/refresh`, { refresh_token: refreshToken });
+        const newToken = resp.data?.token;
+        if (newToken) {
+          await SecureStore.setItemAsync('auth_token', newToken);
+          originalRequest.headers = originalRequest.headers || {};
+          originalRequest.headers.Authorization = `Bearer ${newToken}`;
+          return api(originalRequest);
         }
-
-        const response = await axios.post(`${API_BASE_URL}/auth/refresh`, {
-          refresh_token: refreshToken,
-        });
-
-        const { token } = response.data;
-        await SecureStore.setItemAsync('auth_token', token);
-
-        originalRequest.headers.Authorization = `Bearer ${token}`;
-        return api(originalRequest);
-      } catch (refreshError) {
-        // Token refresh failed, clear auth data
-        logError(refreshError, 'Token Refresh Failed');
+      } catch (refreshErr) {
+        logError(refreshErr, 'api.refresh');
         await SecureStore.deleteItemAsync('auth_token');
         await SecureStore.deleteItemAsync('refresh_token');
-        // Navigate to login would happen in the component
-        return Promise.reject(refreshError);
+        return Promise.reject(refreshErr);
+      }
+    }
+
+    // Handle 402 Payment Required globally: navigate user to plan selection
+    if (error.response?.status === 402) {
+      try {
+        if (isReadyRef.current) {
+          navigate('PlanSelection');
+        }
+      } catch (e) {
+        // ignore navigation failures
       }
     }
 

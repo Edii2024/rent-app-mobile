@@ -18,6 +18,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { MaterialIcons } from '@expo/vector-icons';
 import { propertyService, paymentService } from '../services';
 import { useFavoritesStore } from '../store';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 // Conditionally import MapView only for native platforms
 let MapView, Marker;
@@ -114,18 +115,38 @@ const PropertyDetailScreen = ({ route, navigation }) => {
   };
 
   const handlePayRent = () => {
-    // Navigate to PayRentInput so user can enter amount and due date first
+    // Navigate to PayRentInput so user can enter amount and due date first.
     const propData = property?.data ?? property ?? {};
-    // prefer an existing rent id if the property payload includes one
     const rentIdCandidate = propData.rent_id || propData.rent?.id || null;
-    navigation.navigate('PayRentInput', {
+
+    const params = {
       rentId: rentIdCandidate,
       propertyId: id,
       amount: propData.monthly_rent || 0,
       propertyName: propData.title || propData.address || '',
       dueDate: '',
       period: '',
-    });
+    };
+
+    try {
+      // Preferred: navigate via parent to target Main->Home stack
+      navigation.getParent?.()?.navigate?.('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+      return;
+    } catch (e) {}
+
+    try {
+      navigation.navigate('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+      return;
+    } catch (e) {}
+
+    try {
+      if (isReadyRef.current) {
+        navigate('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+        return;
+      }
+    } catch (e) {}
+
+    Alert.alert('Navigation error', 'Unable to open payment input screen.');
   };
 
   const handleShare = async () => {

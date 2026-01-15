@@ -13,6 +13,7 @@ import { subscriptionService } from '../services';
 import api from '../services/api';
 import { Linking } from 'react-native';
 import { useAuthStore } from '../store';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 const PaymentWebViewScreen = () => {
   const navigation = useNavigation();
@@ -47,7 +48,7 @@ const PaymentWebViewScreen = () => {
 
     console.log('WebView navigating to:', url);
 
-    if (
+      if (
       url.includes('/payments/success') ||
       url.includes('/payment/success') ||
       url.includes('payment_status=success') ||
@@ -67,7 +68,13 @@ const PaymentWebViewScreen = () => {
         if (m && m[1]) foundRef = decodeURIComponent(m[1]);
       }
 
-      verifyPayment(foundRef);
+      // Navigate to polling screen to verify server-side status instead of relying on deep-links
+      try {
+        navigation.navigate('PaymentPolling', { reference: foundRef });
+      } catch (e) {
+        // fallback to immediate verification if navigation fails
+        verifyPayment(foundRef);
+      }
     }
 
     if (
@@ -83,6 +90,7 @@ const PaymentWebViewScreen = () => {
 
   const handleShouldStartLoad = (event) => {
     const { url } = event;
+    console.debug('[WebView] handleShouldStartLoad url=', url);
 
     // Allow normal http(s) navigation
     if (url.startsWith('http://') || url.startsWith('https://')) return true;
@@ -100,11 +108,18 @@ const PaymentWebViewScreen = () => {
         if (m && m[1]) foundRef = decodeURIComponent(m[1]);
       }
 
-      verifyPayment(foundRef);
+      console.debug('[WebView] intercepted success URL, reference=', foundRef);
+      try {
+        navigation.navigate('PaymentPolling', { reference: foundRef });
+      } catch (e) {
+        console.debug('[WebView] navigation to PaymentPolling failed, falling back to verifyPayment', e);
+        verifyPayment(foundRef);
+      }
       return false;
     }
 
     // For other non-http schemes, try to open externally but prevent WebView from navigating
+    console.debug('[WebView] non-http scheme attempted:', url);
     Linking.canOpenURL(url)
       .then((supported) => {
         if (supported) {
@@ -120,7 +135,23 @@ const PaymentWebViewScreen = () => {
   // Handle messages from injected JS (used to capture location changes inside the WebView)
   const handleWebViewMessage = (event) => {
     try {
+      console.debug('[WebView] handleWebViewMessage raw=', event.nativeEvent.data);
       const data = JSON.parse(event.nativeEvent.data);
+      console.debug('[WebView] handleWebViewMessage parsed=', data);
+
+      // Handle payment completed message posted by backend success page
+      if (data && data.type === 'payment_completed') {
+        console.debug('[WebView] payment_completed payload=', data);
+        const foundRef = data.transactionId || data.paymentId || routeReference;
+        try {
+          navigation.navigate('PaymentPolling', { reference: foundRef });
+        } catch (e) {
+          console.debug('[WebView] navigation to PaymentPolling failed, falling back to verifyPayment', e);
+          verifyPayment(foundRef);
+        }
+        return;
+      }
+
       if (data && data.type === 'external_redirect' && data.url) {
         console.log('Received external redirect from WebView:', data.url);
         // If it's an app-scheme redirect, verify payment and prevent WebView navigation
@@ -134,7 +165,13 @@ const PaymentWebViewScreen = () => {
             const m = data.url.match(/transaction_id=([^&]+)/) || data.url.match(/reference=([^&]+)/);
             if (m && m[1]) foundRef = decodeURIComponent(m[1]);
           }
-          verifyPayment(foundRef);
+          console.debug('[WebView] posting navigation to PaymentPolling with reference=', foundRef);
+          try {
+            navigation.navigate('PaymentPolling', { reference: foundRef });
+          } catch (e) {
+            console.debug('[WebView] navigation to PaymentPolling failed, falling back to verifyPayment', e);
+            verifyPayment(foundRef);
+          }
         }
       }
     } catch (e) {
@@ -170,27 +207,37 @@ const PaymentWebViewScreen = () => {
       if (isVerified) {
         setVerificationStatus('success');
         setVerificationMessage('Payment verified. Activating subscription...');
-        // If backend returned a redirect_url (deep-link), prefer that so server controls final destination
+        // If backend returned a redirect_url, only open it if it's http(s).
+        // Avoid opening custom-scheme redirects (rentapp://) directly from JS.
         if (response && response.redirect_url) {
-          try {
-            await Linking.openURL(response.redirect_url);
-            return;
-          } catch (e) {
-            console.warn('Failed to open redirect_url from server:', e);
-            // continue to client-side navigation fallback
+          const url = response.redirect_url;
+          if (typeof url === 'string' && (url.startsWith('http://') || url.startsWith('https://'))) {
+            try {
+              await Linking.openURL(url);
+              return;
+            } catch (e) {
+              console.warn('Failed to open redirect_url from server:', e);
+              // continue to client-side navigation fallback
+            }
+          } else {
+            console.debug('Ignoring non-http redirect_url from server:', url);
           }
         }
         // Attempt server-side activation to get subscription object
         try {
           const activateResult = await subscriptionService.activateSubscription();
-          if (activateResult && activateResult.subscription) {
-            try { setUser({ ...user, subscription_plan: activateResult.subscription }); } catch (e) {}
+          // activation may return a raw response or an object with 'subscription'
+          const subscriptionObj = activateResult?.subscription || activateResult?.data || activateResult || null;
+          if (subscriptionObj && subscriptionObj.id) {
+            try { setUser({ ...user, subscription_plan: subscriptionObj }); } catch (e) {}
           }
           // Refresh subscription status from server to ensure client state is up-to-date
           try {
-            const { has_active_subscription, subscription } = await require('../services').subscriptionService.checkStatus();
-            if (has_active_subscription && subscription) {
-              try { setUser({ ...user, subscription_plan: subscription }); } catch (e) {}
+            const statusRes = await subscriptionService.checkStatus();
+            const data = statusRes?.data || statusRes || {};
+            const subscriptionFromStatus = data?.subscription || data;
+            if (subscriptionFromStatus && subscriptionFromStatus.status === 'active') {
+              try { setUser({ ...user, subscription_plan: subscriptionFromStatus }); } catch (e) {}
             }
           } catch (e) {
             // ignore: best-effort refresh
@@ -204,37 +251,24 @@ const PaymentWebViewScreen = () => {
         // Small delay so user sees confirmation UI
         await new Promise((res) => setTimeout(res, 900));
 
-        // Redirect to Properties screen (root reset)
-        try {
-          // Reset navigation to the Main -> Home -> HomeBase route so property listings are visible
+        // Redirect to Properties screen: prefer parent/root navigation then global helper
+        const navigateToHome = () => {
           try {
-            navigation.reset({
-              index: 0,
-              routes: [
-                {
-                  name: 'Main',
-                  params: {
-                    screen: 'Home',
-                    params: { screen: 'HomeBase' },
-                  },
-                },
-              ],
-            });
+            navigation.getParent?.()?.navigate?.('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
             return;
-          } catch (e) {
-            // Fallback: try simple navigate to Home stack
-            try {
-              navigation.navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
-              return;
-            } catch (e2) {
-              navigation.reset({ index: 0, routes: [{ name: 'HomeBase' }] });
+          } catch (e) {}
+
+          try {
+            if (isReadyRef.current) {
+              navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
               return;
             }
-          }
-        } catch (e) {
-          navigation.reset({ index: 0, routes: [{ name: 'Properties' }] });
-          return;
-        }
+          } catch (e) {}
+
+          try { navigation.popToTop && navigation.popToTop(); } catch (e) {}
+        };
+
+        navigateToHome();
       } else {
         Alert.alert('Verification Failed', response?.message || 'Please contact support if payment was deducted.', [
           { text: 'OK', onPress: () => navigation.goBack() },
@@ -259,20 +293,48 @@ const PaymentWebViewScreen = () => {
         source={{ uri: paymentUrl }}
         style={styles.webview}
         onShouldStartLoadWithRequest={handleShouldStartLoad}
+        onNavigationStateChange={handleNavigationStateChange}
+        originWhitelist={["http://*", "https://*"]}
+        setSupportMultipleWindows={false}
         onMessage={handleWebViewMessage}
         injectedJavaScript={
           `(function() {
-             function notify() {
+             function notify(url) {
                try {
-                 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'external_redirect', url: window.location.href }));
+                 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'external_redirect', url: url || window.location.href }));
                } catch (e) {}
              }
+
              // capture changes to location
              var pushState = history.pushState;
              history.pushState = function() { pushState.apply(history, arguments); notify(); };
              var replaceState = history.replaceState;
              history.replaceState = function() { replaceState.apply(history, arguments); notify(); };
-             window.addEventListener('popstate', notify);
+             window.addEventListener('popstate', function() { notify(); });
+
+             // intercept window.open to avoid external intents
+             try {
+               var origOpen = window.open;
+               window.open = function(url) { notify(url); try { return { closed: true }; } catch(e) { return null; } };
+             } catch (e) {}
+
+             // intercept clicks on anchor tags and target=_blank
+             try {
+               document.addEventListener('click', function(e) {
+                 try {
+                   var el = e.target && e.target.closest ? e.target.closest('a') : null;
+                   if (!el) return;
+                   var href = el.href;
+                   if (!href) return;
+                   var isHttp = href.indexOf('http://') === 0 || href.indexOf('https://') === 0;
+                   if (el.target === '_blank' || !isHttp) {
+                     e.preventDefault();
+                     notify(href);
+                   }
+                 } catch (e) {}
+               }, true);
+             } catch (e) {}
+
              // also poll for direct assign to window.location
              var last = window.location.href;
              setInterval(function() {
