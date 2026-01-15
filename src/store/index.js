@@ -20,7 +20,10 @@ export const useAuthStore = create((set) => ({
     }
   },
   setToken: async (token, persist = true) => {
-    // Optionally persist token; useful for remember-me toggle
+    // Update in-memory state first
+    set({ token });
+    
+    // Handle persistence
     if (token && persist) {
       try {
         await SecureStore.setItemAsync('auth_token', token);
@@ -28,7 +31,8 @@ export const useAuthStore = create((set) => ({
       } catch (e) {
         console.warn('useAuthStore.setToken: failed to save auth_token', e?.message || e);
       }
-    } else {
+    } else if (!token) {
+      // Only delete if token is null/undefined
       try {
         await SecureStore.deleteItemAsync('auth_token');
         console.debug('useAuthStore.setToken: auth_token removed from SecureStore');
@@ -36,7 +40,7 @@ export const useAuthStore = create((set) => ({
         console.warn('useAuthStore.setToken: failed to delete auth_token', e?.message || e);
       }
     }
-    set({ token });
+    // If token exists but persist=false, keep it in memory only (don't delete from SecureStore)
   },
   setLoading: (isLoading) => set({ isLoading }),
   setError: (error) => set({ error }),

@@ -420,8 +420,67 @@ const PaymentScreen = ({ route, navigation }) => {
         }
       }
 
+      // If still no rent ID, try to auto-create a rent record
+      if (!effectiveRentId && propertyId && amount && dueDate) {
+        try {
+          console.log('🔧 No rent record found, attempting to create one...');
+          
+          // Calculate period dates (default to current month if not provided)
+          const now = new Date();
+          const periodStartDate = period?.split(' - ')[0] 
+            ? new Date(period.split(' - ')[0])
+            : new Date(now.getFullYear(), now.getMonth(), 1);
+          
+          const periodEndDate = period?.split(' - ')[1]
+            ? new Date(period.split(' - ')[1])
+            : new Date(now.getFullYear(), now.getMonth() + 1, 0);
+
+          const rentData = {
+            property_id: propertyId,
+            tenant_id: user?.id,
+            amount: amount,
+            due_date: dueDate,
+            period_start: periodStartDate.toISOString().split('T')[0],
+            period_end: periodEndDate.toISOString().split('T')[0],
+            late_fee: 0,
+            notes: 'Auto-created during payment initiation',
+          };
+
+          console.log('📝 Creating rent record with data:', rentData);
+          const createResp = await rentService.createRent(rentData);
+          
+          if (createResp?.data?.id) {
+            effectiveRentId = createResp.data.id;
+            console.log('✅ Successfully created rent record:', effectiveRentId);
+          } else if (createResp?.id) {
+            effectiveRentId = createResp.id;
+            console.log('✅ Successfully created rent record:', effectiveRentId);
+          }
+        } catch (e) {
+          console.error('❌ Failed to auto-create rent record:', e);
+          Alert.alert(
+            'Cannot Create Rent', 
+            'Unable to create a rent record for this property. Please create a rent record first from the Rents screen.',
+            [
+              { text: 'Go to Rents', onPress: () => navigation.navigate('MyRents') },
+              { text: 'Cancel', style: 'cancel' }
+            ]
+          );
+          setPaymentInProgress(false);
+          setLoading(false);
+          return;
+        }
+      }
+
       if (!effectiveRentId) {
-        Alert.alert('No Rent Record', 'Unable to find a rent record for this property. Please create a rent or pay from the Rents screen.');
+        Alert.alert(
+          'No Rent Record', 
+          'Unable to find or create a rent record for this property. Please create a rent record first from the Rents screen.',
+          [
+            { text: 'Go to Rents', onPress: () => navigation.navigate('MyRents') },
+            { text: 'Cancel', style: 'cancel' }
+          ]
+        );
         setPaymentInProgress(false);
         setLoading(false);
         return;
@@ -471,14 +530,14 @@ const PaymentScreen = ({ route, navigation }) => {
         setPaymentReference(response.reference || response.payment_reference || response.data?.reference);
       }
 
-      if (response?.paymentUrl) {
+      if (paymentUrlVal) {
         // Open the payment URL using the robust helper (handles web/native)
         try {
           if (Platform.OS === 'web') {
             setPaymentInProgress(true);
             // let the web UI handle opening (rendered below)
           } else {
-            await openUrlWithFallback(response.paymentUrl);
+            await openUrlWithFallback(paymentUrlVal);
             setPaymentInProgress(false);
           }
         } catch (e) {

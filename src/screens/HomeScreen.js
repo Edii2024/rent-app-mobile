@@ -20,8 +20,6 @@ const subscriptionService = {
 import { useFavoritesStore, useAuthStore } from '../store';
 import PropertyCard from '../components/PropertyCard';
 import ErrorMessage from '../components/ErrorMessage';
-import BrowserTestButton from '../components/BrowserTestButton';
-import TestNavigateButton from '../components/TestNavigateButton';
 import { parseApiError } from '../utils/errorHandler';
 import { navigateToPropertyDetail } from '../navigation/NavigationService';
 
@@ -325,8 +323,6 @@ const HomeScreen = ({ navigation, route }) => {
 
   return (
     <View style={styles.container}>
-      <BrowserTestButton />
-      <TestNavigateButton navigation={navigation} propertyId={properties?.[0]?.id} />
       <FlatList
         data={properties}
         renderItem={({ item }) => (

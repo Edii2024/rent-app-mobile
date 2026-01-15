@@ -1,7 +1,10 @@
 import api from './api';
 import subscriptionPaymentService from './subscriptionPaymentService';
 import * as SecureStore from 'expo-secure-store';
+import { downloadAsync, cacheDirectory } from 'expo-file-system/legacy';
 import { logError } from '../utils/errorHandler';
+import { useAuthStore } from '../store';
+import { API_URL } from '../config';
 
 // In-memory cache for subscription status to avoid frequent 402/401 checks
 const SUBSCRIPTION_CACHE_TTL = 60 * 1000; // 60 seconds
@@ -231,11 +234,29 @@ export const paymentService = {
   },
 
   // Download payment receipt as PDF
-  downloadReceiptPdf: async (paymentId) => {
+  downloadReceiptPdf: async (paymentId, fileUri) => {
     try {
-      const response = await api.get(`/receipts/${paymentId}/pdf`, { responseType: 'blob' });
-      return response.data;
+      const token = await SecureStore.getItemAsync('authToken') || useAuthStore.getState().token;
+      const url = `${API_URL}/api/receipts/${paymentId}/pdf`;
+      
+      console.log('📥 Downloading PDF from:', url);
+      
+      // Use legacy downloadAsync for React Native
+      const { uri } = await downloadAsync(
+        url,
+        fileUri,
+        {
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/pdf',
+          },
+        }
+      );
+      
+      console.log('✅ PDF downloaded to:', uri);
+      return uri;
     } catch (error) {
+      console.error('PDF download error:', error);
       handleServiceError(error, 'paymentService.downloadReceiptPdf');
     }
   },
@@ -289,6 +310,16 @@ export const rentService = {
       return response.data.data;
     } catch (error) {
       handleServiceError(error, 'rentService.getRent');
+    }
+  },
+
+  // Create a new rent record
+  createRent: async (rentData) => {
+    try {
+      const response = await api.post('/rents', rentData);
+      return response.data;
+    } catch (error) {
+      handleServiceError(error, 'rentService.createRent');
     }
   },
 };
@@ -389,10 +420,19 @@ export const authService = {
   // Register new user
   register: async (userData) => {
     try {
-      const response = await api.post('/auth/register', userData);
+      console.log('authService.register: sending request to /auth/register');
+      const response = await api.post('/auth/register', userData, { skipAuth: true });
+      console.log('authService.register: received response', {
+        success: response.data?.success,
+        hasToken: !!response.data?.token,
+        hasUser: !!response.data?.user
+      });
+      
+      // DEV: Token persistence disabled
+      console.log('🔓 DEV MODE: Token will not be saved after registration');
       
       // Store auth tokens in secure storage
-      if (response.data.token) {
+      if (false && response.data.token) { // DEV: Disabled
         try {
           await SecureStore.setItemAsync('auth_token', response.data.token);
           console.debug('authService.register: saved auth_token to SecureStore');
@@ -416,9 +456,11 @@ export const authService = {
   },
 
   // Login user
-  login: async (credentials, remember = true) => {
+  login: async (credentials, remember = false) => { // DEV: Disabled remember me
     try {
       const response = await api.post('/auth/login', credentials);
+      
+      console.log('🔓 DEV MODE: Token persistence disabled - tokens will not be saved');
       
       // Store auth tokens in secure storage when requested
       if (remember && response.data.token) {
@@ -482,23 +524,30 @@ export const authService = {
   // Forgot password
   forgotPassword: async (email) => {
     try {
-      const response = await api.post('/auth/forgot-password', { email });
+      console.log('authService.forgotPassword: sending request');
+      const response = await api.post('/auth/forgot-password', { email }, { skipAuth: true });
+      console.log('authService.forgotPassword: success');
       return response.data;
     } catch (error) {
+      console.error('authService.forgotPassword: error', error.response?.data);
       handleServiceError(error, 'authService.forgotPassword');
     }
   },
 
   // Reset password
-  resetPassword: async (token, password, passwordConfirmation) => {
+  resetPassword: async (token, email, password, passwordConfirmation) => {
     try {
+      console.log('authService.resetPassword: sending request');
       const response = await api.post('/auth/reset-password', {
         token,
+        email,
         password,
         password_confirmation: passwordConfirmation,
-      });
+      }, { skipAuth: true });
+      console.log('authService.resetPassword: success');
       return response.data;
     } catch (error) {
+      console.error('authService.resetPassword: error', error.response?.data);
       handleServiceError(error, 'authService.resetPassword');
     }
   },
@@ -514,6 +563,68 @@ export const authService = {
       return response.data;
     } catch (error) {
       handleServiceError(error, 'authService.changePassword');
+    }
+  },
+
+  // Validate token and check payment status
+  validateToken: async () => {
+    try {
+      console.log('🔍 authService.validateToken: checking token validity and payment status');
+      const response = await api.get('/auth/me');
+      const userData = response.data;
+      
+      // Check if user has payment-related data
+      const hasActiveSubscription = userData?.user?.has_active_subscription || 
+                                    userData?.user?.subscription_plan?.status === 'active';
+      
+      console.log('✅ authService.validateToken: token valid', {
+        hasUser: !!userData?.user,
+        hasActiveSubscription,
+        subscriptionStatus: userData?.user?.subscription_plan?.status
+      });
+      
+      return {
+        valid: true,
+        user: userData.user,
+        hasActiveSubscription,
+        paymentStatus: userData?.user?.subscription_plan?.status || null
+      };
+    } catch (error) {
+      const status = error?.response?.status;
+      const errorData = error?.response?.data;
+      
+      console.log('❌ authService.validateToken: validation failed', {
+        status,
+        message: errorData?.message,
+        requiresPayment: errorData?.requires_payment
+      });
+      
+      // Handle specific error cases
+      if (status === 401) {
+        return {
+          valid: false,
+          error: 'Token expired or invalid',
+          requiresAuth: true
+        };
+      }
+      
+      if (status === 402 || errorData?.requires_payment) {
+        return {
+          valid: true,
+          user: errorData?.user || null,
+          hasActiveSubscription: false,
+          paymentStatus: 'expired',
+          error: errorData?.message || 'Payment required',
+          requiresPayment: true
+        };
+      }
+      
+      // For other errors, treat as invalid
+      return {
+        valid: false,
+        error: errorData?.message || 'Token validation failed',
+        requiresAuth: true
+      };
     }
   },
 };

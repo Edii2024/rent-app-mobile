@@ -85,34 +85,36 @@ export default function BottomTabs() {
     const hideNavigationBar = async () => {
       if (Platform.OS === 'android') {
         try {
-          // Hide navigation bar
+          // Hide navigation bar completely
           await NavigationBar.setVisibilityAsync('hidden');
-          // Set behavior to show temporarily when swiping
-          await NavigationBar.setBehaviorAsync('inset-swipe');
+          // Set behavior to stay hidden (overlay mode)
+          await NavigationBar.setBehaviorAsync('overlay-swipe');
           // Make status bar translucent
           StatusBar.setTranslucent(true);
           StatusBar.setBackgroundColor('transparent');
+          StatusBar.setBarStyle('dark-content');
+          console.log('✅ Android navigation bar hidden, app navigation visible');
         } catch (error) {
-          console.log('NavigationBar API not available:', error);
+          console.warn('⚠️ NavigationBar API not available:', error);
         }
       }
     };
 
     hideNavigationBar();
 
+    // Re-apply on app state change (prevent showing when returning to app)
+    const interval = setInterval(() => {
+      if (Platform.OS === 'android') {
+        NavigationBar.setVisibilityAsync('hidden').catch(() => {});
+      }
+    }, 2000);
+
     // Cleanup function
     return () => {
-      if (Platform.OS === 'android') {
-        (async () => {
-          try {
-            await NavigationBar.setVisibilityAsync('visible');
-          } catch (e) {
-            // ignore
-          }
-        })();
-      }
+      clearInterval(interval);
     };
   }, []);
+  
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -126,13 +128,45 @@ export default function BottomTabs() {
         },
         tabBarActiveTintColor: '#4CAF50',
         tabBarInactiveTintColor: '#999',
-        tabBarStyle: { display: 'none' },
+        tabBarStyle: {
+          backgroundColor: '#fff',
+          borderTopWidth: 1,
+          borderTopColor: '#e0e0e0',
+          paddingBottom: 8,
+          paddingTop: 8,
+          height: 60,
+          elevation: 8,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: -2 },
+          shadowOpacity: 0.1,
+          shadowRadius: 4,
+        },
+        tabBarLabelStyle: {
+          fontSize: 12,
+          fontWeight: '600',
+        },
       })}
     >
-      <Tab.Screen name="Home" component={HomeStack} />
-      <Tab.Screen name="Search" component={SearchStack} />
-      <Tab.Screen name="Reports" component={ReportsStack} />
-      <Tab.Screen name="Profile" component={ProfileStack} />
+      <Tab.Screen 
+        name="Home" 
+        component={HomeStack}
+        options={{ tabBarLabel: 'Home' }}
+      />
+      <Tab.Screen 
+        name="Search" 
+        component={SearchStack}
+        options={{ tabBarLabel: 'Search' }}
+      />
+      <Tab.Screen 
+        name="Reports" 
+        component={ReportsStack}
+        options={{ tabBarLabel: 'Reports' }}
+      />
+      <Tab.Screen 
+        name="Profile" 
+        component={ProfileStack}
+        options={{ tabBarLabel: 'Profile' }}
+      />
     </Tab.Navigator>
   );
 }

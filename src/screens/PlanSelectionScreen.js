@@ -212,9 +212,23 @@ const PlanSelectionScreen = ({ navigation }) => {
       const reference = init.reference || init.payment?.reference || init.payment?.payment_reference;
       const paymentId = init.paymentId || init.payment?.payment_id || init.payment?.id;
 
+      console.log('💰 Payment initiation response:', {
+        hasPaymentUrl: !!paymentUrl,
+        hasReference: !!reference,
+        hasPaymentId: !!paymentId,
+        paymentUrl: paymentUrl?.substring(0, 50) + '...',
+        reference,
+        paymentId
+      });
+
       if (!paymentUrl) {
         Alert.alert('Error', 'Payment URL missing from provider response');
         return;
+      }
+
+      if (!reference) {
+        console.warn('⚠️ Warning: Payment reference is missing from backend response!');
+        // Continue anyway - maybe the return URL will have it
       }
 
       // Prefer in-app WebView when navigationRef is ready; otherwise open in external browser.
@@ -294,74 +308,6 @@ const PlanSelectionScreen = ({ navigation }) => {
             Select a subscription plan to start posting properties
           </Text>
         </View>
-
-        {/* Debug test button */}
-        {__DEV__ && (
-          <>
-            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12, marginBottom: 12 }}>
-              <TouchableOpacity
-                onPress={() => handleCustomerTypeChange('tenant')}
-                style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: customerType === 'tenant' ? '#4CAF50' : '#eee' }}
-              >
-                <Text style={{ color: customerType === 'tenant' ? 'white' : '#333' }}>Tenant</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => handleCustomerTypeChange('landlord')}
-                style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: customerType === 'landlord' ? '#4CAF50' : '#eee' }}
-              >
-                <Text style={{ color: customerType === 'landlord' ? 'white' : '#333' }}>Landlord</Text>
-              </TouchableOpacity>
-            </View>
-            <TouchableOpacity
-              style={{
-                backgroundColor: '#007AFF',
-                paddingVertical: 10,
-                paddingHorizontal: 16,
-                borderRadius: 8,
-                alignSelf: 'center',
-                marginVertical: 12,
-              }}
-              onPress={() => {
-                const testPaymentUrl = 'https://test.checkout.modempay.com/b04689bc-33f8-4c11-8554-a7768056545b?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc1B1YmxpYyI6ZmFsc2UsImlhdCI6MTc2ODAwODQ2MywiZXhwIjoxNzY4MDA5MDYzfQ.4nwTLHCeBeb1ETAHT298e7lvl5OokN036e24rXAzPLA';
-                navigation.navigate('SubscriptionPayment', {
-                  paymentUrl: testPaymentUrl,
-                  paymentId: 246,
-                  reference: 'b04689bc-33f8-4c11-8554-a7768056545b',
-                  planId: selectedPlan?.id || 10,
-                  amount: '50.00',
-                  currency: 'GMD',
-                });
-              }}
-            >
-              <Text style={{ color: 'white', fontWeight: '700' }}>TEST: Open Payment WebView</Text>
-            </TouchableOpacity>
-
-            {/* Emergency debug button */}
-            <TouchableOpacity
-              style={{
-                backgroundColor: 'orange',
-                paddingVertical: 10,
-                paddingHorizontal: 16,
-                borderRadius: 8,
-                alignSelf: 'center',
-                marginVertical: 12,
-              }}
-              onPress={() => {
-                console.log('=== EMERGENCY DEBUG ===');
-                console.log('1. Navigation object exists:', !!navigation);
-                console.log('2. Selected plan:', selectedPlan);
-                console.log('3. Platform:', Platform.OS);
-                
-                if (selectedPlan) {
-                  console.log('4. Selected plan ID:', selectedPlan.id);
-                  console.log('5. Selected plan price:', selectedPlan.price);
-                }
-              }}
-            >
-              <Text style={{ color: 'white', fontWeight: '700' }}>DEBUG: Check State</Text>
-            </TouchableOpacity>
-          </>
-        )}
 
         {/* Plans Grid */}
         <View style={styles.plansContainer}>

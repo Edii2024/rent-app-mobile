@@ -57,7 +57,7 @@ const subscriptionService = {
 import { DEBUG_PAYMENT_URL, DEBUG_PAYMENT_REFERENCE } from '../config/debug';
 
 import BottomTabs from './BottomTabs';
-import { navigationRef as navRefFromService, isReadyRef as isReadyRefFromService, setNavigation } from './NavigationService';
+import { navigationRef as navRefFromService, isReadyRef as isReadyRefFromService, setNavigation, onNavigationReady } from './NavigationService';
 
 const Stack = createNativeStackNavigator();
 
@@ -148,6 +148,8 @@ const ProfileStack = () => {
 export const RootNavigator = () => {
   const { user, token, setUser } = useAuthStore();
   const [isLoading, setIsLoading] = useState(true);
+  const [isNavigationReady, setIsNavigationReady] = useState(false);
+  const [authError, setAuthError] = useState(null);
 
   // Check if user is already logged in (has stored token)
   useEffect(() => {
@@ -190,43 +192,73 @@ export const RootNavigator = () => {
 
   const bootstrapAsync = async () => {
     try {
+      // DEV: Clear tokens on app start
+      console.log('🔓 DEV MODE: Clearing stored tokens...');
+      try {
+        await SecureStore.deleteItemAsync('auth_token');
+        await SecureStore.deleteItemAsync('refresh_token');
+        await SecureStore.deleteItemAsync('user_data');
+      } catch (e) {}
+      
+      // Clear any deep link URL that might trigger on restart
+      try {
+        const initialUrl = await Linking.getInitialURL();
+        if (initialUrl) {
+          console.log('🔗 Initial URL detected (will be ignored until login):', initialUrl);
+        }
+      } catch (e) {}
+      
       const storedToken = await SecureStore.getItemAsync('auth_token');
-      console.debug('bootstrapAsync: storedToken present?', !!storedToken);
+      console.log('🚀 bootstrapAsync: starting app initialization', { hasToken: !!storedToken });
+      
       if (storedToken) {
         // Restore token into state so API interceptor attaches it
         const setTokenFn = useAuthStore.getState().setToken;
-        if (setTokenFn) setTokenFn(storedToken);
-        // Try to restore current user and subscription so returning users
-        // immediately see the correct app state (e.g., subscribed -> listings)
-        try {
-          const userResp = await authService.getCurrentUser();
-          if (userResp) {
-            setUser(userResp);
-            console.debug('bootstrapAsync: restored user', userResp?.id ? `id=${userResp.id}` : '(no id)');
-          } else {
-            console.debug('bootstrapAsync: getCurrentUser returned no user');
-          }
-
-          // Refresh subscription status (will use cached logic)
-          try {
-            const status = await subscriptionService.checkStatus();
-            if (status && status.has_active_subscription) {
-              // store subscription in auth store if available
-              const setSubscription = useAuthStore.getState().setSubscription;
-              if (setSubscription) setSubscription(status.subscription || null);
-            }
-          } catch (e) {
-            // ignore subscription retrieval errors during bootstrap
-          }
-        } catch (e) {
-          // If validating token failed, clear it so app shows login
-          await SecureStore.deleteItemAsync('auth_token');
-          const setTokenFn = useAuthStore.getState().setToken;
-          if (setTokenFn) setTokenFn(null);
+        if (setTokenFn) setTokenFn(storedToken, false); // Don't persist again
+        
+        // Validate token and check payment status
+        console.log('🔐 bootstrapAsync: validating stored token...');
+        const validation = await authService.validateToken();
+        
+        if (!validation.valid) {
+          // Token is invalid or expired - clear everything and show login
+          console.log('❌ bootstrapAsync: token invalid, clearing auth state');
+          setAuthError(validation.error || 'Session expired. Please login again.');
+          await useAuthStore.getState().logout();
+          setIsLoading(false);
+          return;
         }
+        
+        if (validation.requiresPayment) {
+          // Token valid but payment required
+          console.log('💳 bootstrapAsync: payment required, user needs subscription');
+          setAuthError(validation.error || 'Subscription required. Please select a plan.');
+          const { setUser: setUserFn } = useAuthStore.getState();
+          if (setUserFn && validation.user) {
+            await setUserFn(validation.user, false);
+          }
+          setIsLoading(false);
+          // User will be redirected to PlanSelection by navigation logic
+          return;
+        }
+        
+        // Token valid and payment active - restore user
+        console.log('✅ bootstrapAsync: token and payment valid, restoring session');
+        const { setUser: setUserFn } = useAuthStore.getState();
+        if (setUserFn && validation.user) {
+          await setUserFn(validation.user, false);
+        }
+      } else {
+        console.log('ℹ️ bootstrapAsync: no stored token, showing login screen');
       }
-    } catch (e) {
-      console.error('Failed to restore token', e);
+    } catch (error) {
+      console.error('❌ bootstrapAsync: error during initialization', error?.message || error);
+      // On error, clear any partial auth state
+      try {
+        await useAuthStore.getState().logout();
+      } catch (logoutError) {
+        console.warn('bootstrapAsync: failed to clear auth state', logoutError);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -245,6 +277,15 @@ export const RootNavigator = () => {
 
     const handleDeepLink = ({ url }) => {
       if (!url) return;
+      
+      // Don't handle deep links if user is not logged in
+      const currentToken = useAuthStore.getState().token;
+      const currentUser = useAuthStore.getState().user;
+      if (!currentToken || !currentUser) {
+        console.log('⚠️ Deep link ignored - user not logged in');
+        return;
+      }
+      
       // Only handle subscription/payment success links
       const isSuccess = url.includes('payment/success') || url.includes('payment-success') || url.includes('payment_success') || url.includes('payment?');
       if (!isSuccess) return;
@@ -290,16 +331,18 @@ export const RootNavigator = () => {
         // Short delay to ensure state updates propagate
         await new Promise(resolve => setTimeout(resolve, 500));
         
-        // Navigate to property listing regardless
+        // Navigate to property listing regardless - wait for navigation ready
         try {
-          navRefFromService.current?.navigate?.('Main', { 
-            screen: 'Home', 
-            params: { 
-              screen: 'HomeBase', 
-              params: { transactionId, subscriptionId, fromPayment: true, refresh: Date.now() }
-            } 
-          });
-          console.log('✅ Navigated to HomeBase');
+          if (isReadyRefFromService.current && navRefFromService.current) {
+            navRefFromService.current.navigate('Main', { 
+              screen: 'Home', 
+              params: { 
+                screen: 'HomeBase', 
+                params: { transactionId, subscriptionId, fromPayment: true, refresh: Date.now() }
+              } 
+            });
+            console.log('✅ Navigated to HomeBase');
+          }
         } catch (e) {
           console.error('Navigation error:', e);
         }
@@ -333,15 +376,20 @@ export const RootNavigator = () => {
 
         const tryOpen = () => {
       try {
+            // Don't try to navigate if navigation isn't ready
+            if (!isReadyRefFromService.current || !navRefFromService.current) {
+              return;
+            }
+            
             if (hasActiveSubscription) {
               // Open main Home listing
-              navRefFromService.current?.navigate?.('Main', {
+              navRefFromService.current.navigate('Main', {
                 screen: 'Home',
                 params: { screen: 'HomeBase' },
               });
             } else {
               // Open plan selection for unsubscribed users
-              navRefFromService.current?.navigate?.('Main', {
+              navRefFromService.current.navigate('Main', {
                 screen: 'Home',
                 params: { screen: 'PlanSelection' },
               });
@@ -362,17 +410,32 @@ export const RootNavigator = () => {
 
   if (isLoading) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}>
         <ActivityIndicator size="large" color="#4CAF50" />
+        <Text style={{ marginTop: 10, color: '#666' }}>Checking authentication...</Text>
+        {authError && (
+          <View style={{ marginTop: 20, padding: 15, backgroundColor: '#FFF3CD', borderRadius: 8 }}>
+            <Text style={{ color: '#856404', textAlign: 'center' }}>{authError}</Text>
+          </View>
+        )}
       </View>
     );
   }
 
   return (
       <NavigationContainer
-      ref={(r) => setNavigation(r)}
-      onReady={() => { isReadyRefFromService.current = true; }}
-      onUnmount={() => { isReadyRefFromService.current = false; }}
+      ref={(r) => {
+        setNavigation(r);
+        navigationRef.current = r;
+      }}
+      onReady={() => {
+        onNavigationReady();
+        setIsNavigationReady(true);
+      }}
+      onUnmount={() => {
+        isReadyRefFromService.current = false;
+        setIsNavigationReady(false);
+      }}
       linking={{
         prefixes: ['rentapp://', 'https://rentapp.app'],
         config: {
@@ -387,12 +450,18 @@ export const RootNavigator = () => {
         },
       }}
       >
-      <Stack.Navigator screenOptions={{ headerShown: false }}>
-        {/* Top-level screen for deep-links (always available) */}
-        <Stack.Screen name="PaymentPolling" component={PaymentPollingScreen} />
+      <Stack.Navigator 
+        screenOptions={{ headerShown: false }}
+        initialRouteName={token && user ? (
+          user.has_active_subscription || user.subscription_plan?.status === 'active' 
+            ? 'Main' 
+            : 'PlanSelection'
+        ) : 'Login'}
+      >
         {token && user ? (
-          // User is logged in - Main tab navigator handles app routes
+          // User is logged in
           <>
+            {/* Always register Main and PlanSelection regardless of subscription status */}
             <Stack.Screen 
               name="Main" 
               component={BottomTabs}
@@ -400,6 +469,11 @@ export const RootNavigator = () => {
                 gestureEnabled: false, // Disable swipe back on Android
               }}
             />
+            <Stack.Screen name="PlanSelection" component={PlanSelectionScreen} />
+            
+            {/* Payment-related screens available when logged in */}
+            <Stack.Screen name="SubscriptionPayment" component={SubscriptionPaymentScreen} />
+            <Stack.Screen name="PaymentPolling" component={PaymentPollingScreen} />
           </>
         ) : (
           // User is not logged in
@@ -409,7 +483,6 @@ export const RootNavigator = () => {
             <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
             {/* alias to tolerate lowercase deep-links */}
             <Stack.Screen name="forgotpassword" component={ForgotPasswordScreen} />
-            <Stack.Screen name="PlanSelection" component={PlanSelectionScreen} />
           </Stack.Group>
         )}
       </Stack.Navigator>

@@ -47,8 +47,8 @@ const RegisterScreen = ({ navigation }) => {
         return;
       }
 
-      if (password.length < 6) {
-        setError('Password must be at least 6 characters');
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters');
         return;
       }
 
@@ -67,23 +67,40 @@ const RegisterScreen = ({ navigation }) => {
       setLoading(true);
 
       // Backend expects `name` and `role` fields
-      const response = await authService.register({
+      const userData = {
         name: fullName,
         role,
         email,
         phone,
         password,
         password_confirmation: confirmPassword,
+      };
+      
+      console.log('Attempting registration with:', {
+        ...userData,
+        password: '***',
+        password_confirmation: '***'
+      });
+      
+      const response = await authService.register(userData);
+      
+      console.log('Registration response received:', {
+        hasToken: !!response?.token,
+        hasUser: !!response?.user,
+        success: response?.success,
+        message: response?.message
       });
 
       // Store token (await to ensure it's saved to SecureStore)
       if (response.token) {
         await setToken(response.token);
+        console.log('Token stored successfully');
       }
 
       // Store user data
       if (response.user) {
         setUser(response.user);
+        console.log('User data stored successfully');
       }
 
       // Success message
@@ -98,6 +115,11 @@ const RegisterScreen = ({ navigation }) => {
         ]
       );
     } catch (err) {
+      console.error('Registration error:', {
+        message: err.message,
+        response: err.response?.data,
+        status: err.response?.status,
+      });
       const errorMessage = parseApiError(err);
       setError(errorMessage);
       // Only show alert if it's not a duplicate email (user can see the error message)
@@ -122,7 +144,13 @@ const RegisterScreen = ({ navigation }) => {
         <View style={styles.header}>
           <TouchableOpacity
             style={styles.backButton}
-            onPress={() => navigation.goBack()}
+            onPress={() => {
+              if (navigation.canGoBack()) {
+                navigation.goBack();
+              } else {
+                navigation.navigate('Login');
+              }
+            }}
             disabled={loading}
           >
             <MaterialIcons name="arrow-back" size={24} color="#333" />
@@ -248,7 +276,7 @@ const RegisterScreen = ({ navigation }) => {
             />
             <TextInput
               style={styles.input}
-              placeholder="At least 6 characters"
+              placeholder="At least 8 characters"
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}

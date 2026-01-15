@@ -17,8 +17,26 @@ const PaymentPollingScreen = () => {
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    // Check if user is logged in
+    if (!user) {
+      console.log('⚠️ PaymentPollingScreen: No user logged in, redirecting to login');
+      navigation.navigate('Login');
+      return;
+    }
+    
     if (!reference) {
-      Alert.alert('Missing reference', 'Payment reference is missing.', [{ text: 'OK', onPress: () => navigation.goBack() }]);
+      console.log('❌ PaymentPollingScreen: No reference provided');
+      Alert.alert('Missing reference', 'Payment reference is missing.', [{ 
+        text: 'OK', 
+        onPress: () => {
+          // Try to go back, or go to login if can't
+          if (navigation.canGoBack()) {
+            navigation.goBack();
+          } else {
+            navigation.navigate('Login');
+          }
+        }
+      }]);
       return;
     }
 

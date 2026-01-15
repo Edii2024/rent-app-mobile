@@ -6,11 +6,15 @@ import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 // Laravel API Base URL
 const DEFAULT_LOCAL_URL = Platform.OS === 'android'
-  ? 'http://10.40.1.119:8000/api'
+  ? 'http://10.40.1.47:8000/api'
   : 'http://localhost:8000/api';
 
 const HOST = process.env.EXPO_PUBLIC_HOST || 'localhost';
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || `http://10.40.1.119:8000/api` || DEFAULT_LOCAL_URL;
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || `http://10.40.1.47:8000/api` || DEFAULT_LOCAL_URL;
+
+// Log the API base URL on startup
+console.log('🌐 API Base URL:', API_BASE_URL);
+console.log('📱 Platform:', Platform.OS);
 
 const defaultConfig = {
   baseURL: API_BASE_URL,
@@ -33,7 +37,19 @@ api.interceptors.request.use(
         return config;
       }
 
-      const token = await SecureStore.getItemAsync('auth_token');
+      // First try to get token from SecureStore
+      let token = await SecureStore.getItemAsync('auth_token');
+      
+      // If not in SecureStore, try getting from Zustand store (dev mode)
+      if (!token) {
+        try {
+          const { useAuthStore } = await import('../store');
+          token = useAuthStore.getState().token;
+        } catch (e) {
+          // Ignore if import fails
+        }
+      }
+      
       if (token) {
         config.headers = config.headers || {};
         config.headers.Authorization = `Bearer ${token}`;
@@ -70,7 +86,10 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    logError(error, 'api.response');
+    // Only log errors that aren't expected during normal flow
+    if (error.response?.status !== 401 && error.response?.status !== 402) {
+      logError(error, 'api.response');
+    }
 
     // Handle 401: try refresh once
     if (error.response?.status === 401 && !originalRequest._retry) {
@@ -100,13 +119,17 @@ api.interceptors.response.use(
 
     // Handle 402 Payment Required globally: navigate user to plan selection
     if (error.response?.status === 402) {
-      try {
-        if (isReadyRef.current) {
-          navigate('PlanSelection');
+      // Defer navigation to ensure NavigationContainer is fully mounted
+      // Only use isReadyRef to check - never directly access navigationRef
+      setTimeout(() => {
+        try {
+          if (isReadyRef?.current === true) {
+            navigate('PlanSelection');
+          }
+        } catch (e) {
+          // Silently ignore
         }
-      } catch (e) {
-        // ignore navigation failures
-      }
+      }, 300);
     }
 
     return Promise.reject(error);

@@ -24,6 +24,9 @@ const SubscriptionPaymentScreen = () => {
   const { user, setUser } = useAuthStore((state) => ({ user: state.user, setUser: state.setUser }));
 
   const { paymentUrl, paymentId, reference: routeReference, planId } = route.params || {};
+  
+  // Generate mock reference in dev mode if missing
+  const effectiveReference = routeReference || (__DEV__ ? `DEV-MOCK-${Date.now()}` : null);
 
   const [loading, setLoading] = useState(true);
   const [canGoBack, setCanGoBack] = useState(false);
@@ -53,6 +56,8 @@ const SubscriptionPaymentScreen = () => {
     const { url, canGoBack: canGoBackState } = navState;
     setCanGoBack(canGoBackState);
 
+    console.log('🌐 SubscriptionPaymentScreen: WebView URL:', url);
+
     // Detect obvious success patterns and route to verification
     if (
       url.includes('/payments/success') ||
@@ -63,15 +68,39 @@ const SubscriptionPaymentScreen = () => {
       url.includes('transaction_id=')
     ) {
       let foundRef = routeReference;
+      console.log('✅ Payment success detected, initial reference:', foundRef);
+      
       try {
         const parsed = new URL(url);
         const q = parsed.searchParams;
         foundRef = foundRef || q.get('transaction_id') || q.get('reference') || q.get('payment_reference') || q.get('tx');
+        console.log('🔍 Extracted from URL params:', {
+          transaction_id: q.get('transaction_id'),
+          reference: q.get('reference'),
+          payment_reference: q.get('payment_reference'),
+          tx: q.get('tx'),
+          finalRef: foundRef
+        });
       } catch (e) {
+        console.log('⚠️ URL parsing failed, trying regex:', e.message);
         const m = url.match(/transaction_id=([^&]+)/) || url.match(/reference=([^&]+)/);
-        if (m && m[1]) foundRef = decodeURIComponent(m[1]);
+        if (m && m[1]) {
+          foundRef = decodeURIComponent(m[1]);
+          console.log('🔍 Extracted via regex:', foundRef);
+        }
       }
 
+      if (!foundRef) {
+        console.error('❌ No payment reference found!', { url, routeReference });
+        Alert.alert(
+          'Missing Reference',
+          'Payment reference is missing from the URL. Please contact support with your transaction details.',
+          [{ text: 'OK', onPress: () => navigation.goBack() }]
+        );
+        return;
+      }
+
+      console.log('🎯 Final reference to verify:', foundRef);
       // Start verification flow
       verifyPaymentAndActivate(foundRef);
     }
@@ -90,22 +119,35 @@ const SubscriptionPaymentScreen = () => {
   const handleShouldStartLoad = (event) => {
     const { url } = event;
 
+    console.log('🔗 SubscriptionPaymentScreen: Intercepting URL:', url);
+
     // Allow http/https
     if (url.startsWith('http://') || url.startsWith('https://')) return true;
 
     // Intercept app-scheme or known success patterns
     if (url.includes('payment/success') || url.includes('payments/success') || url.includes('transaction_id=')) {
       let foundRef = routeReference;
+      console.log('✅ Success URL intercepted, initial reference:', foundRef);
+      
       try {
         const parsed = new URL(url);
         const q = parsed.searchParams;
         foundRef = foundRef || q.get('transaction_id') || q.get('reference') || q.get('payment_reference') || q.get('tx');
+        console.log('🔍 Extracted reference:', foundRef);
       } catch (e) {
         const m = url.match(/transaction_id=([^&]+)/) || url.match(/reference=([^&]+)/);
-        if (m && m[1]) foundRef = decodeURIComponent(m[1]);
+        if (m && m[1]) {
+          foundRef = decodeURIComponent(m[1]);
+          console.log('🔍 Extracted via regex:', foundRef);
+        }
       }
 
-      verifyPaymentAndActivate(foundRef);
+      if (!foundRef) {
+        console.error('❌ No payment reference in intercepted URL!', url);
+      } else {
+        console.log('🎯 Verifying with reference:', foundRef);
+        verifyPaymentAndActivate(foundRef);
+      }
       return false;
     }
 
@@ -132,16 +174,41 @@ const SubscriptionPaymentScreen = () => {
   };
 
   const verifyPaymentAndActivate = async (refToUse) => {
-    const ref = refToUse || routeReference;
+    const ref = refToUse || routeReference || effectiveReference;
+    
+    console.log('💳 verifyPaymentAndActivate called:', { refToUse, routeReference, effectiveReference, finalRef: ref });
+    
     if (!ref) {
-      Alert.alert('No reference', 'Payment reference is missing; cannot verify payment.', [
-        { text: 'OK', onPress: () => navigation.goBack() },
-      ]);
+      console.error('❌ Payment reference is missing!');
+      
+      if (__DEV__) {
+        // In dev mode, offer to use mock
+        Alert.alert(
+          'Missing Reference (DEV)',
+          'Payment reference is missing. Would you like to use a mock reference for testing?',
+          [
+            { text: 'Cancel', onPress: () => navigation.goBack() },
+            { 
+              text: 'Use Mock', 
+              onPress: () => {
+                const mockRef = `DEV-MOCK-${Date.now()}`;
+                console.log('🔧 Using mock reference:', mockRef);
+                verifyPaymentAndActivate(mockRef);
+              }
+            },
+          ]
+        );
+      } else {
+        Alert.alert('No reference', 'Payment reference is missing; cannot verify payment. Please contact support.', [
+          { text: 'OK', onPress: () => navigation.goBack() },
+        ]);
+      }
       return;
     }
 
     setVerifying(true);
     setVerificationMessage('Verifying payment...');
+    console.log('🔄 Starting verification for reference:', ref);
 
     try {
       const result = await subscriptionPaymentService.handleModemPayReturn(ref);
@@ -225,7 +292,14 @@ const SubscriptionPaymentScreen = () => {
         <TouchableOpacity onPress={confirmCancel} style={styles.cancelButton}>
           <MaterialIcons name="close" size={22} color="#333" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Complete Payment</Text>
+        <View style={styles.headerTitleContainer}>
+          <Text style={styles.headerTitle}>Complete Payment</Text>
+          {__DEV__ && !routeReference && (
+            <View style={styles.devBadge}>
+              <Text style={styles.devBadgeText}>MOCK REF</Text>
+            </View>
+          )}
+        </View>
         <View style={{ width: 36 }} />
       </View>
 
@@ -313,7 +387,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  headerTitleContainer: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
   headerTitle: { fontSize: 18, fontWeight: '600', textAlign: 'center' },
+  devBadge: {
+    backgroundColor: '#FF9800',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  devBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
+  },
   cancelButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   webview: { flex: 1 },
   loadingOverlay: {

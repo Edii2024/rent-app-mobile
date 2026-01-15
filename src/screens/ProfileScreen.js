@@ -15,7 +15,7 @@ const subscriptionService = {
   getCurrentSubscription: async () => ({ subscription: null }),
   checkStatus: async () => ({ has_active_subscription: false }),
 };
-import * as FileSystem from 'expo-file-system';
+import { cacheDirectory, writeAsStringAsync } from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 const ProfileScreen = ({ navigation }) => {
@@ -86,19 +86,25 @@ const ProfileScreen = ({ navigation }) => {
 
   const handleDownloadReceipt = async (paymentId, type = 'pdf') => {
     try {
+      console.log('📄 Downloading receipt:', { paymentId, type });
       let fileUri;
+      
       if (type === 'pdf') {
-        const response = await paymentService.downloadReceiptPdf(paymentId);
-        fileUri = FileSystem.cacheDirectory + `receipt_${paymentId}.pdf`;
-        await FileSystem.writeAsStringAsync(fileUri, response, { encoding: FileSystem.EncodingType.Base64 });
+        fileUri = cacheDirectory + `receipt_${paymentId}.pdf`;
+        // Download PDF directly to file system
+        await paymentService.downloadReceiptPdf(paymentId, fileUri);
       } else {
         const response = await paymentService.downloadReceiptJson(paymentId);
-        fileUri = FileSystem.cacheDirectory + `receipt_${paymentId}.json`;
-        await FileSystem.writeAsStringAsync(fileUri, JSON.stringify(response), { encoding: FileSystem.EncodingType.UTF8 });
+        fileUri = cacheDirectory + `receipt_${paymentId}.json`;
+        await writeAsStringAsync(fileUri, JSON.stringify(response, null, 2));
       }
+      
+      console.log('✅ Receipt downloaded to:', fileUri);
       await Sharing.shareAsync(fileUri);
     } catch (error) {
-      Alert.alert('Download Failed', 'Could not download receipt.');
+      console.error('❌ Receipt download failed:', error);
+      const errorMessage = error?.response?.data?.message || error?.message || 'Could not download receipt.';
+      Alert.alert('Download Failed', errorMessage);
     }
   };
 

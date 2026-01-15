@@ -24,27 +24,43 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false); // DEV: Always require re-auth
 
   const setUser = useAuthStore((state) => state.setUser);
   const setToken = useAuthStore((state) => state.setToken);
 
   const ensureNavigate = (name, params) => {
     try {
-      if (isReadyRef.current) {
-        navigate(name, params);
+      // First try using the navigation prop if available
+      if (navigation && typeof navigation.navigate === 'function') {
+        navigation.navigate(name, params);
         return;
       }
+      
+      // Fallback to NavigationService
+      if (isReadyRef.current) {
+        const result = navigate(name, params);
+        if (result) return; // Success
+      }
 
+      // If still not ready, retry with intervals
       let attempts = 0;
       const maxAttempts = 12;
       const interval = setInterval(() => {
         attempts += 1;
-        if (isReadyRef.current) {
+        if (navigation && typeof navigation.navigate === 'function') {
           clearInterval(interval);
-          navigate(name, params);
-        } else if (attempts >= maxAttempts) {
+          navigation.navigate(name, params);
+        } else if (isReadyRef.current) {
+          const result = navigate(name, params);
+          if (result) {
+            clearInterval(interval);
+          }
+        }
+        
+        if (attempts >= maxAttempts) {
           clearInterval(interval);
+          console.warn('Navigation timeout - could not navigate to:', name);
         }
       }, 250);
     } catch (e) {
@@ -69,12 +85,12 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
           ? { email: emailOrPhone, password }
           : { phone: emailOrPhone, password };
 
-      const response = await authService.login(credentials, rememberMe);
+      const response = await authService.login(credentials, false); // DEV: Always require re-auth
 
-      // Store token (await to ensure it's saved to SecureStore)
+      // Store token in memory only (not persisted)
       if (response.token) {
-        await setToken(response.token, rememberMe);
-        console.debug('LoginScreen: setToken called (remember=' + rememberMe + ')');
+        await setToken(response.token, false); // Never persist
+        console.log('🔓 DEV MODE: Token stored in memory only (not persisted)');
       }
 
       // Store user data
@@ -275,19 +291,27 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
           )}
         </TouchableOpacity>
 
-        {/* Remember Me */}
-        <TouchableOpacity
-          style={styles.rememberRow}
-          onPress={() => setRememberMe((prev) => !prev)}
-          disabled={loading}
-        >
-          <MaterialIcons
-            name={rememberMe ? 'check-box' : 'check-box-outline-blank'}
-            size={20}
-            color={rememberMe ? '#4CAF50' : '#999'}
-          />
-          <Text style={styles.rememberText}>Remember me on this device</Text>
-        </TouchableOpacity>
+        {/* Remember Me - Disabled for development */}
+        {false && (
+          <TouchableOpacity
+            style={styles.rememberRow}
+            onPress={() => setRememberMe((prev) => !prev)}
+            disabled={loading}
+          >
+            <MaterialIcons
+              name={rememberMe ? 'check-box' : 'check-box-outline-blank'}
+              size={20}
+              color={rememberMe ? '#4CAF50' : '#999'}
+            />
+            <Text style={styles.rememberText}>Remember me on this device</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Dev Notice */}
+        <View style={styles.devNotice}>
+          <MaterialIcons name="info" size={16} color="#FF9800" />
+          <Text style={styles.devNoticeText}>DEV MODE: Auth required on every login</Text>
+        </View>
 
         {/* Sign Up Link */}
         <View style={styles.signUpContainer}>
@@ -433,6 +457,22 @@ const styles = StyleSheet.create({
     color: '#555',
     fontSize: 13,
     fontWeight: '500',
+  },
+  devNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 16,
+    padding: 10,
+    backgroundColor: '#FFF3E0',
+    borderRadius: 6,
+    borderLeftWidth: 3,
+    borderLeftColor: '#FF9800',
+  },
+  devNoticeText: {
+    color: '#E65100',
+    fontSize: 12,
+    fontWeight: '600',
   },
   loginButtonText: {
     color: 'white',

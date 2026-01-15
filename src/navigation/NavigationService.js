@@ -7,6 +7,9 @@ import React from 'react';
 export const navigationRef = React.createRef();
 export const isReadyRef = { current: false };
 
+// Queue for navigation attempts before ready
+let navigationQueue = [];
+
 export function setNavigation(ref) {
   try {
     navigationRef.current = ref;
@@ -16,31 +19,87 @@ export function setNavigation(ref) {
 }
 
 export function navigate(name, params) {
+  // If not ready, queue the navigation
+  if (!isReadyRef?.current) {
+    navigationQueue.push({ type: 'navigate', name, params });
+    return false;
+  }
+  
   try {
-    if (navigationRef.current && typeof navigationRef.current.isReady === 'function' && navigationRef.current.isReady()) {
-      navigationRef.current.navigate(name, params);
+    const ref = navigationRef.current;
+    if (!ref) {
+      return false;
     }
+    
+    // Check if isReady function exists and returns true
+    if (typeof ref.isReady === 'function' && ref.isReady()) {
+      ref.navigate(name, params);
+      return true;
+    }
+    
+    return false;
   } catch (e) {
-    // ignore until ready
+    return false;
   }
 }
 
 export function goBack() {
+  // Don't queue goBack - just fail silently if not ready
+  if (!isReadyRef?.current) {
+    return false;
+  }
+  
   try {
-    if (navigationRef.current && typeof navigationRef.current.canGoBack === 'function' && navigationRef.current.canGoBack()) {
-      navigationRef.current.goBack();
+    const ref = navigationRef.current;
+    if (!ref) {
+      return false;
     }
+    
+    if (typeof ref.canGoBack === 'function' && ref.canGoBack()) {
+      ref.goBack();
+      return true;
+    }
+    return false;
   } catch (e) {
-    // ignore
+    return false;
+  }
+}
+
+// Called when navigation becomes ready - process queued navigations
+export function onNavigationReady() {
+  console.log('🎉 NavigationContainer is READY!');
+  isReadyRef.current = true;
+  
+  // Process any queued navigation attempts
+  if (navigationQueue.length > 0) {
+    console.log(`📋 Processing ${navigationQueue.length} queued navigation(s)`);
+    const queue = [...navigationQueue];
+    navigationQueue = [];
+    
+    // Use setTimeout to ensure container is fully ready
+    setTimeout(() => {
+      queue.forEach(({ type, name, params }) => {
+        if (type === 'navigate') {
+          navigate(name, params);
+        }
+      });
+    }, 100);
   }
 }
 
 // Helper: navigate to PropertyDetail from anywhere. Defaults to routing via the
 // `Home` tab. If that fails it will try a direct navigation to `PropertyDetail`.
 export function navigateToPropertyDetail(propertyIdOrObj, fromTab = 'Home') {
+  // Don't even try if navigation isn't ready
+  if (!isReadyRef?.current) {
+    return false;
+  }
+  
   try {
     const nav = navigationRef.current;
-    if (!nav) return;
+    if (!nav || (typeof nav.isReady === 'function' && !nav.isReady())) {
+      return false;
+    }
 
     // Normalize input: accept either an id or a property object from the API
     let id = null;
