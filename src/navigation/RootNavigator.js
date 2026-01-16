@@ -290,65 +290,44 @@ export const RootNavigator = () => {
       const isSuccess = url.includes('payment/success') || url.includes('payment-success') || url.includes('payment_success') || url.includes('payment?');
       if (!isSuccess) return;
 
-      const transactionId = parseParam(url, 'transaction_id') || parseParam(url, 'transactionId') || parseParam(url, 'tx') || parseParam(url, 'reference');
+      // Extract reference parameter for payment verification
+      const reference = parseParam(url, 'reference');
+      const transactionId = parseParam(url, 'transaction_id') || parseParam(url, 'transactionId') || parseParam(url, 'tx');
       const subscriptionId = parseParam(url, 'subscription_id') || parseParam(url, 'sub_id');
 
-      console.log('Payment success detected, refreshing user data and navigating to property listing', { transactionId, subscriptionId });
+      console.log('Payment success deep link detected', { reference, transactionId, subscriptionId, url });
       
-      // Refresh user data from server to get updated subscription status
-      const refreshUserAndNavigate = async () => {
-        try {
-          // Fetch fresh user data from /api/auth/me endpoint
-          const token = await getToken();
-          if (token) {
-            // Add cache busting to force fresh data
-            const response = await fetch(`${API_URL}/api/auth/me?t=${Date.now()}`, {
-              headers: {
-                'Authorization': `Bearer ${token}`,
-                'Accept': 'application/json',
-              },
-            });
-            
-            if (response.ok) {
-              const data = await response.json();
-              if (data.success && data.data) {
-                // Update user in store with fresh subscription data
-                useAuthStore.getState().setUser(data.data, true);
-                console.log('✅ User data refreshed with subscription:', data.data.subscription_id, 'has_active:', data.data.has_active_subscription);
-                
-                // Also clear the subscription cache in property service
-                const propertyService = (await import('../services')).propertyService;
-                if (propertyService && propertyService.clearSubscriptionCache) {
-                  propertyService.clearSubscriptionCache();
-                }
-              }
-            }
-          }
-        } catch (e) {
-          console.error('Failed to refresh user data:', e);
-        }
+      // Navigate to PaymentPolling screen with reference parameter
+      // This screen will handle payment verification and subscription activation
+      const navigateToPolling = async () => {
+        // Short delay to ensure navigation is ready
+        await new Promise(resolve => setTimeout(resolve, 300));
         
-        // Short delay to ensure state updates propagate
-        await new Promise(resolve => setTimeout(resolve, 500));
-        
-        // Navigate to property listing regardless - wait for navigation ready
         try {
           if (isReadyRefFromService.current && navRefFromService.current) {
-            navRefFromService.current.navigate('Main', { 
-              screen: 'Home', 
-              params: { 
-                screen: 'HomeBase', 
-                params: { transactionId, subscriptionId, fromPayment: true, refresh: Date.now() }
-              } 
-            });
-            console.log('✅ Navigated to HomeBase');
+            // Use reference parameter if available, otherwise fall back to transactionId
+            const paymentReference = reference || transactionId;
+            
+            if (paymentReference) {
+              console.log('✅ Navigating to PaymentPolling with reference:', paymentReference);
+              navRefFromService.current.navigate('PaymentPolling', { 
+                reference: paymentReference 
+              });
+            } else {
+              console.warn('⚠️ No reference or transaction_id found in URL, cannot verify payment');
+              // Navigate to home as fallback
+              navRefFromService.current.navigate('Main', { 
+                screen: 'Home', 
+                params: { screen: 'HomeBase' }
+              });
+            }
           }
         } catch (e) {
           console.error('Navigation error:', e);
         }
       };
       
-      refreshUserAndNavigate();
+      navigateToPolling();
     };
 
     // Handle initial URL if app was cold-started via deep link
@@ -442,10 +421,20 @@ export const RootNavigator = () => {
           screens: {
             Main: {
               path: 'main',
+              screens: {
+                Home: {
+                  path: 'home',
+                  screens: {
+                    HomeBase: 'HomeBase',
+                  },
+                },
+              },
             },
             Payment: 'payment',
             PlanSelection: 'subscription',
             Login: 'login',
+            PaymentPolling: 'payment/success',
+            SubscriptionPayment: 'subscription/payment',
           },
         },
       }}

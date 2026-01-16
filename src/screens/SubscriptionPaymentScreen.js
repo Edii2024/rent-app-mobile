@@ -67,26 +67,32 @@ const SubscriptionPaymentScreen = () => {
       url.includes('completed=true') ||
       url.includes('transaction_id=')
     ) {
-      let foundRef = routeReference;
-      console.log('✅ Payment success detected, initial reference:', foundRef);
+      console.log('✅ Payment success detected, initial reference:', routeReference);
+      
+      // CRITICAL: Prioritize reference from URL params (backend's actual reference) over route param
+      let foundRef = null;
       
       try {
         const parsed = new URL(url);
         const q = parsed.searchParams;
-        foundRef = foundRef || q.get('transaction_id') || q.get('reference') || q.get('payment_reference') || q.get('tx');
+        // Priority: reference (SUB-*) > transaction_id (MP-*) > payment_reference > routeReference
+        foundRef = q.get('reference') || q.get('transaction_id') || q.get('payment_reference') || q.get('tx') || routeReference;
         console.log('🔍 Extracted from URL params:', {
-          transaction_id: q.get('transaction_id'),
           reference: q.get('reference'),
+          transaction_id: q.get('transaction_id'),
           payment_reference: q.get('payment_reference'),
           tx: q.get('tx'),
+          routeReference: routeReference,
           finalRef: foundRef
         });
       } catch (e) {
         console.log('⚠️ URL parsing failed, trying regex:', e.message);
-        const m = url.match(/transaction_id=([^&]+)/) || url.match(/reference=([^&]+)/);
+        const m = url.match(/reference=([^&]+)/) || url.match(/transaction_id=([^&]+)/);
         if (m && m[1]) {
           foundRef = decodeURIComponent(m[1]);
           console.log('🔍 Extracted via regex:', foundRef);
+        } else {
+          foundRef = routeReference;
         }
       }
 

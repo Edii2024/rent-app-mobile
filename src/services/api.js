@@ -6,11 +6,11 @@ import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 // Laravel API Base URL
 const DEFAULT_LOCAL_URL = Platform.OS === 'android'
-  ? 'http://10.40.1.47:8000/api'
+  ? 'http://10.40.1.136:8000/api'
   : 'http://localhost:8000/api';
 
 const HOST = process.env.EXPO_PUBLIC_HOST || 'localhost';
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || `http://10.40.1.47:8000/api` || DEFAULT_LOCAL_URL;
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || `http://10.40.1.136:8000/api` || DEFAULT_LOCAL_URL;
 
 // Log the API base URL on startup
 console.log('🌐 API Base URL:', API_BASE_URL);

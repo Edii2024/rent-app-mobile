@@ -3,7 +3,7 @@ import api from './api';
 export const paymentPollingService = {
   pollPaymentStatus: async (paymentId, options = {}) => {
     const {
-      maxAttempts = 30,
+      maxAttempts = 90, // 3 minutes (90 * 2s)
       interval = 2000,
       onProgress = null,
       onSuccess = null,
@@ -20,12 +20,17 @@ export const paymentPollingService = {
 
         if (onProgress) onProgress({ attempt: attempts, status: data.payment_status, subscriptionActive: data.subscription_active, message: data.message });
 
-        if (data.payment_status === 'completed' && data.subscription_active) {
+        // Check if payment is completed (for both rent and subscription payments)
+        const isCompleted = data.payment_status === 'completed' || data.status === 'success' || data.local_status === 'success';
+        // Subscription payments require subscription_active, rent payments don't have this field
+        const isSubscriptionActive = data.subscription_active !== undefined ? data.subscription_active : true;
+
+        if (isCompleted && isSubscriptionActive) {
           if (onSuccess) onSuccess(data);
           return { success: true, data, attempts };
         }
 
-        if (data.payment_status === 'failed') {
+        if (data.payment_status === 'failed' || data.status === 'failed' || data.local_status === 'failed') {
           if (onError) onError(new Error('Payment failed'));
           return { success: false, error: 'Payment failed', data };
         }

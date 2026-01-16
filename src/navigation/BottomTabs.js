@@ -13,6 +13,10 @@ import SendInquiryScreen from '../screens/SendInquiryScreen';
 import PaymentScreen from '../screens/PaymentScreen';
 import ReportsScreen from '../screens/ReportsScreen';
 import ProfileScreen from '../screens/ProfileScreen';
+import AccountSettingsScreen from '../screens/AccountSettingsScreen';
+import NotificationSettingsScreen from '../screens/NotificationSettingsScreen';
+import HelpSupportScreen from '../screens/HelpSupportScreen';
+import PrivacyPolicyScreen from '../screens/PrivacyPolicyScreen';
 import PlanSelectionScreen from '../screens/PlanSelectionScreen';
 import PaymentWebViewScreen from '../screens/PaymentWebViewScreen';
 import SubscriptionPaymentScreen from '../screens/SubscriptionPaymentScreen';
@@ -67,12 +71,12 @@ const ProfileStack = () => (
     <Stack.Screen name="PlanSelection" component={PlanSelectionScreen} />
     <Stack.Screen name="PaymentWebView" component={PaymentWebViewScreen} />
     <Stack.Screen name="SubscriptionPayment" component={SubscriptionPaymentScreen} />
-    <Stack.Screen name="AccountSettings" component={ProfileScreen} />
+    <Stack.Screen name="AccountSettings" component={AccountSettingsScreen} />
     <Stack.Screen name="MyProperties" component={MyPropertiesScreen} />
     <Stack.Screen name="AddProperty" component={AddPropertyScreen} />
-    <Stack.Screen name="NotificationSettings" component={ProfileScreen} />
-    <Stack.Screen name="HelpSupport" component={ProfileScreen} />
-    <Stack.Screen name="PrivacyPolicy" component={ProfileScreen} />
+    <Stack.Screen name="NotificationSettings" component={NotificationSettingsScreen} />
+    <Stack.Screen name="HelpSupport" component={HelpSupportScreen} />
+    <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} />
     <Stack.Screen name="SendInquiry" component={SendInquiryScreen} />
     <Stack.Screen name="PaymentOptions" component={PaymentScreen} />
     <Stack.Screen name="PaymentScreen" component={PaymentScreen} />

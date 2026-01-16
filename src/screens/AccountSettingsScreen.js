@@ -9,11 +9,12 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
 import { authService } from '../services';
 import { useAuthStore } from '../store';
 import { parseApiError } from '../utils/errorHandler';
 
-const AccountSettingsScreen = () => {
+const AccountSettingsScreen = ({ navigation }) => {
   const { user, setUser } = useAuthStore();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -102,8 +103,15 @@ const AccountSettingsScreen = () => {
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.title}>Account Settings</Text>
+    <View style={{ flex: 1 }}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+          <MaterialIcons name="arrow-back" size={24} color="#333" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Account Settings</Text>
+        <View style={{ width: 24 }} />
+      </View>
+      <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.subtitle}>Update your profile details and password.</Text>
 
       <View style={styles.card}>
@@ -135,6 +143,7 @@ const AccountSettingsScreen = () => {
           onChangeText={setPhone}
           placeholder="Phone number"
           keyboardType="phone-pad"
+          autoCapitalize="none"
         />
 
         <TouchableOpacity
@@ -192,11 +201,30 @@ const AccountSettingsScreen = () => {
           )}
         </TouchableOpacity>
       </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+  },
+  backButton: {
+    padding: 8,
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#333',
+  },
   container: {
     flexGrow: 1,
     padding: 16,

@@ -13,11 +13,12 @@ import {
   Alert,
   Platform,
   Animated,
+  Dimensions,
 } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { MaterialIcons } from '@expo/vector-icons';
 import { propertyService, paymentService } from '../services';
-import { useFavoritesStore } from '../store';
+import { useFavoritesStore, useAuthStore } from '../store';
 import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 // Conditionally import MapView only for native platforms
@@ -33,7 +34,7 @@ if (Platform.OS !== 'web') {
 }
 
 const PropertyDetailScreen = ({ route, navigation }) => {
-  const { id } = route.params;
+  const { id } = route.params || {};
   const [property, setProperty] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -41,12 +42,25 @@ const PropertyDetailScreen = ({ route, navigation }) => {
   const favorites = useFavoritesStore((state) => state.favorites);
   const addFavorite = useFavoritesStore((state) => state.addFavorite);
   const removeFavorite = useFavoritesStore((state) => state.removeFavorite);
+  const { user } = useAuthStore();
+  const imageScrollRef = useRef(null);
 
   const isFavorite = favorites.includes(id);
 
   // Animated floating bar state (hooks must run unconditionally)
   const translateY = useRef(new Animated.Value(0)).current; // 0 = visible, positive = hidden
   const lastScrollY = useRef(0);
+
+  // Image carousel refs - must be declared before any returns
+  const onImageViewableItemsChanged = useRef(({ viewableItems }) => {
+    if (viewableItems.length > 0) {
+      setActiveImageIndex(viewableItems[0].index || 0);
+    }
+  }).current;
+
+  const viewabilityConfig = useRef({
+    itemVisiblePercentThreshold: 50,
+  }).current;
 
   const handleShowBar = () => {
     Animated.timing(translateY, { toValue: 0, duration: 220, useNativeDriver: true }).start();
@@ -69,10 +83,20 @@ const PropertyDetailScreen = ({ route, navigation }) => {
   };
 
   useEffect(() => {
+    if (!id) {
+      Alert.alert(
+        'Error',
+        'Property not found. Please try again.',
+        [{ text: 'OK', onPress: () => navigation.goBack() }]
+      );
+      return;
+    }
     loadPropertyDetails();
   }, [id]);
 
   const loadPropertyDetails = async () => {
+    if (!id) return;
+    
     try {
       setLoading(true);
       const data = await propertyService.getProperty(id);
@@ -180,8 +204,17 @@ const PropertyDetailScreen = ({ route, navigation }) => {
   const prop = property?.data ?? property ?? {}; // support both raw and wrapped shapes
   const images = Array.isArray(prop.images) ? prop.images : [];
   const title = prop.title || 'Property';
-
   
+  // Check if the current user is the landlord/owner of this property
+  const isOwnProperty = user && prop.landlord_id && user.id === prop.landlord_id;
+
+  const renderImageItem = ({ item }) => (
+    <Image
+      source={{ uri: item }}
+      style={styles.mainImage}
+      resizeMode="cover"
+    />
+  );
 
   return (
     <View style={styles.containerOuter}>
@@ -190,9 +223,17 @@ const PropertyDetailScreen = ({ route, navigation }) => {
       <View style={styles.imageContainer}>
         {images.length > 0 ? (
           <>
-            <Image
-              source={{ uri: images[activeImageIndex] }}
-              style={styles.mainImage}
+            <FlatList
+              ref={imageScrollRef}
+              data={images}
+              renderItem={renderImageItem}
+              keyExtractor={(item, index) => index.toString()}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onViewableItemsChanged={onImageViewableItemsChanged}
+              viewabilityConfig={viewabilityConfig}
+              style={styles.imageScroll}
             />
             {images.length > 1 && (
               <View style={styles.imageIndicators}>
@@ -443,8 +484,8 @@ const PropertyDetailScreen = ({ route, navigation }) => {
       </View>
       </ScrollView>
 
-      {/* Floating sticky bottom payment bar with both actions */}
-      {((property?.data ?? property)?.monthly_rent) ? (
+      {/* Floating sticky bottom payment bar - Only show if not landlord's own property */}
+      {((property?.data ?? property)?.monthly_rent) && !isOwnProperty ? (
         <Animated.View
           style={[
             styles.floatingBar,
@@ -469,6 +510,14 @@ const PropertyDetailScreen = ({ route, navigation }) => {
           </TouchableOpacity>
         </Animated.View>
       ) : null}
+      
+      {/* Alternative bar for landlords viewing their own property */}
+      {((property?.data ?? property)?.monthly_rent) && isOwnProperty ? (
+        <View style={styles.ownerPropertyBar}>
+          <MaterialIcons name="home" size={24} color="#4CAF50" />
+          <Text style={styles.ownerPropertyText}>This is your property</Text>
+        </View>
+      ) : null}
     </View>
   );
 };
@@ -488,9 +537,13 @@ const styles = StyleSheet.create({
     height: 300,
     backgroundColor: '#f0f0f0',
   },
-  mainImage: {
+  imageScroll: {
     width: '100%',
     height: '100%',
+  },
+  mainImage: {
+    width: Dimensions.get('window').width,
+    height: 300,
   },
   noImage: {
     width: '100%',
@@ -844,6 +897,26 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginLeft: 8,
     fontSize: 14,
+  },
+  ownerPropertyBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#E8F5E9',
+    borderTopWidth: 2,
+    borderTopColor: '#4CAF50',
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ownerPropertyText: {
+    color: '#4CAF50',
+    fontSize: 16,
+    fontWeight: '600',
+    marginLeft: 10,
   },
 });
 

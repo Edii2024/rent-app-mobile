@@ -530,21 +530,47 @@ const PaymentScreen = ({ route, navigation }) => {
         setPaymentReference(response.reference || response.payment_reference || response.data?.reference);
       }
 
+      console.log('🔍 Payment initiation response:', {
+        hasPaymentUrl: !!paymentUrlVal,
+        paymentUrl: paymentUrlVal,
+        reference: response?.reference || response?.payment_reference || response?.data?.reference,
+        rentId: effectiveRentId,
+        fullResponse: response,
+      });
+
       if (paymentUrlVal) {
-        // Open the payment URL using the robust helper (handles web/native)
+        // Navigate to PaymentWebView for both web and native (don't open external browser)
+        const reference = response?.reference || response?.payment_reference || response?.data?.reference;
+        
         try {
-          if (Platform.OS === 'web') {
-            setPaymentInProgress(true);
-            // let the web UI handle opening (rendered below)
-          } else {
-            await openUrlWithFallback(paymentUrlVal);
-            setPaymentInProgress(false);
+          // For web, optionally try to open in popup first
+          let popup = null;
+          if (Platform.OS === 'web' && typeof window !== 'undefined') {
+            try { popup = window.open('about:blank'); } catch (e) { popup = null; }
+          }
+          
+          if (Platform.OS === 'web' && popup) {
+            try { 
+              popup.location.href = paymentUrlVal; 
+            } catch (inner) { 
+              window.open(paymentUrlVal, '_blank'); 
+            }
           }
         } catch (e) {
-          console.warn('Failed to open payment URL', e);
-          Alert.alert('Error', 'Failed to open payment URL in browser');
-          setPaymentInProgress(false);
+          console.warn('Failed to open payment URL in popup', e);
         }
+
+        // Navigate to WebView screen for consistent flow (same as subscription)
+        navigation.navigate('PaymentWebView', {
+          paymentUrl: paymentUrlVal,
+          reference: reference,
+          rentId: effectiveRentId,
+          flow: 'rent',
+          openedByApp: Platform.OS === 'web',
+        });
+        
+        setPaymentInProgress(false);
+        setLoading(false);
       } else {
         Alert.alert('Error', 'Payment URL is not available. Please try again later.');
         setPaymentInProgress(false);

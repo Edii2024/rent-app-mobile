@@ -231,6 +231,7 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
               value={emailOrPhone}
               onChangeText={setEmailOrPhone}
               keyboardType={loginType === 'email' ? 'email-address' : 'phone-pad'}
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -253,6 +254,7 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />

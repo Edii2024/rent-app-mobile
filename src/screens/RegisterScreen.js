@@ -205,6 +205,7 @@ const RegisterScreen = ({ navigation }) => {
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -227,6 +228,7 @@ const RegisterScreen = ({ navigation }) => {
               value={phone}
               onChangeText={setPhone}
               keyboardType="phone-pad"
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -280,6 +282,7 @@ const RegisterScreen = ({ navigation }) => {
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -313,6 +316,7 @@ const RegisterScreen = ({ navigation }) => {
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               secureTextEntry={!showConfirmPassword}
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />

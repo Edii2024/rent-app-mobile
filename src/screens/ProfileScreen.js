@@ -45,14 +45,21 @@ const ProfileScreen = ({ navigation }) => {
   const loadPaymentHistory = async () => {
     setPaymentsLoading(true);
     try {
-      // Fetch tenant payment history
-      const tenantPaymentsData = await paymentService.getPaymentHistory({ tenant_id: user.id });
+      // Fetch tenant payment history (payments where user is tenant)
+      const tenantPaymentsData = await paymentService.getPaymentHistory({ 
+        role: 'tenant',
+        per_page: 5 
+      });
       setTenantPayments(tenantPaymentsData?.data || []);
-      // Fetch landlord payment history
-      const landlordPaymentsData = await paymentService.getPaymentHistory({ landlord_id: user.id });
+      
+      // Fetch landlord payment history (payments where user is landlord)
+      const landlordPaymentsData = await paymentService.getPaymentHistory({ 
+        role: 'landlord',
+        per_page: 5 
+      });
       setLandlordPayments(landlordPaymentsData?.data || []);
     } catch (error) {
-      // Handle error
+      console.error('Failed to load payment history:', error);
     } finally {
       setPaymentsLoading(false);
     }

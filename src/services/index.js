@@ -1,5 +1,6 @@
 import api from './api';
 import subscriptionPaymentService from './subscriptionPaymentService';
+import notificationService from './notificationService';
 import * as SecureStore from 'expo-secure-store';
 import { downloadAsync, cacheDirectory } from 'expo-file-system/legacy';
 import { logError } from '../utils/errorHandler';
@@ -206,7 +207,10 @@ export const paymentService = {
   // Check payment status
   checkPaymentStatus: async (reference) => {
     try {
-      const response = await api.get(`/payments/status/${reference}`);
+      // Use POST endpoint with reference or payment_id parameter
+      const response = await api.post('/payments/status', { 
+        reference: reference 
+      });
       return response.data;
     } catch (error) {
       handleServiceError(error, 'paymentService.checkPaymentStatus');
@@ -394,6 +398,19 @@ export const reportingService = {
         return { data: [], message: 'Landlord report not available yet' };
       }
       handleServiceError(error, 'reportingService.getLandlordReport');
+    }
+  },
+  
+  // Get landlord's properties for report filtering
+  getLandlordProperties: async () => {
+    try {
+      const response = await api.get('/reports/landlord/properties');
+      return response.data;
+    } catch (error) {
+      if (error?.response?.status === 404) {
+        return { data: [], message: 'Properties not available' };
+      }
+      handleServiceError(error, 'reportingService.getLandlordProperties');
     }
   },
 
@@ -797,7 +814,7 @@ export const subscriptionService = {
 };
 
 // Export subscription payment helper
-export { subscriptionPaymentService };
+export { subscriptionPaymentService, notificationService };
 
 // Property Posting Service (Plan-based)
 export const propertyPostingService = {

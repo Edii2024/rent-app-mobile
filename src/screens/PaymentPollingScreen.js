@@ -15,6 +15,7 @@ const PaymentPollingScreen = () => {
   const [status, setStatus] = useState('pending');
   const [attempts, setAttempts] = useState(0);
   const [error, setError] = useState(null);
+  const [isTimeout, setIsTimeout] = useState(false);
 
   useEffect(() => {
     // Check if user is logged in
@@ -44,7 +45,7 @@ const PaymentPollingScreen = () => {
 
     paymentPollingService.pollPaymentStatus(reference, {
       interval: 2000,
-      maxAttempts: 30,
+      // maxAttempts defaults to 90 (3 minutes) in service
       onProgress: ({ attempt, status: svcStatus, subscriptionActive, message: m }) => {
         if (!mounted) return;
         setAttempts(attempt);
@@ -87,9 +88,18 @@ const PaymentPollingScreen = () => {
       },
       onError: (err) => {
         if (!mounted) return;
-        setError(err?.message || 'Unable to verify payment.');
+        const errMsg = err?.message || 'Unable to verify payment.';
+        const isTimeoutErr = errMsg.toLowerCase().includes('timeout');
+        
+        setError(errMsg);
         setStatus('error');
-        setMessage(err?.message || 'Unable to verify payment.');
+        setIsTimeout(isTimeoutErr);
+        
+        if (isTimeoutErr) {
+          setMessage('Payment verification is taking longer than expected. This usually means the payment is still being processed. You can check the status manually or go back and check your payment history later.');
+        } else {
+          setMessage(errMsg);
+        }
       },
     });
 
@@ -99,21 +109,73 @@ const PaymentPollingScreen = () => {
   }, [reference]);
 
   const handleRetry = () => {
+    // Reset states before retrying
+    setError(null);
+    setStatus('pending');
+    setIsTimeout(false);
+    setMessage('Checking payment status...');
+    setAttempts(0);
     // Re-mount to re-run effect: navigate to same screen and replace
     navigation.replace('PaymentPolling', { reference });
   };
 
-  const handleBack = () => navigation.goBack();
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      // Navigate to main screen if can't go back
+      try {
+        navigation.navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+      } catch (e) {
+        navigation.navigate('HomeBase');
+      }
+    }
+  };
+
+  const handleViewHistory = () => {
+    try {
+      navigation.navigate('PaymentHistory');
+    } catch (e) {
+      console.log('Could not navigate to PaymentHistory', e);
+      handleBack();
+    }
+  };
 
   return (
     <View style={styles.container}>
       {status === 'pending' && <ActivityIndicator size="large" color="#4CAF50" />}
       <Text style={styles.text}>{message}</Text>
+      {attempts > 0 && status === 'pending' && (
+        <Text style={styles.attemptsText}>Attempt {attempts} / 90</Text>
+      )}
       {status === 'error' && (
-        <View style={{ marginTop: 18 }}>
-          <Button title="Retry" onPress={handleRetry} />
-          <View style={{ height: 8 }} />
-          <Button title="Back" onPress={handleBack} />
+        <View style={styles.buttonContainer}>
+          <Button 
+            title={isTimeout ? "Check Status Again" : "Retry"} 
+            onPress={handleRetry} 
+            color="#4CAF50"
+          />
+          <View style={{ height: 12 }} />
+          {isTimeout && (
+            <>
+              <Button 
+                title="View Payment History" 
+                onPress={handleViewHistory}
+                color="#2196F3" 
+              />
+              <View style={{ height: 12 }} />
+            </>
+          )}
+          <Button 
+            title={isTimeout ? "Go Back" : "Back"} 
+            onPress={handleBack}
+            color="#666" 
+          />
+          {isTimeout && (
+            <Text style={styles.helpText}>
+              💡 Tip: If you completed the payment in your wallet, check your Payment History. The status will update automatically when the payment is confirmed.
+            </Text>
+          )}
         </View>
       )}
     </View>
@@ -133,6 +195,24 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#333',
     textAlign: 'center',
+    paddingHorizontal: 20,
+  },
+  attemptsText: {
+    marginTop: 8,
+    fontSize: 14,
+    color: '#666',
+  },
+  buttonContainer: {
+    marginTop: 24,
+    width: '100%',
+    paddingHorizontal: 40,
+  },
+  helpText: {
+    marginTop: 20,
+    fontSize: 14,
+    color: '#666',
+    textAlign: 'center',
+    lineHeight: 20,
   },
 });
 

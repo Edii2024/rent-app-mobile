@@ -16,36 +16,92 @@ const PaymentHistoryScreen = ({ navigation }) => {
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [filter, setFilter] = useState('all'); // all, success, failed, pending
+  const [roleFilter, setRoleFilter] = useState('all'); // all, tenant, landlord
+  const [pagination, setPagination] = useState({
+    current_page: 1,
+    last_page: 1,
+    per_page: 10,
+    total: 0,
+  });
 
   useEffect(() => {
-    fetchPaymentHistory();
-  }, [filter]);
+    fetchPaymentHistory(true); // Reset to page 1 when filter changes
+  }, [filter, roleFilter]);
 
-  const fetchPaymentHistory = async () => {
+  const fetchPaymentHistory = async (reset = false) => {
     try {
-      setLoading(true);
-      const params = {};
+      if (reset) {
+        setLoading(true);
+      } else {
+        setLoadingMore(true);
+      }
+
+      const page = reset ? 1 : pagination.current_page + 1;
+      const params = {
+        page,
+        per_page: 10,
+      };
       
       if (filter !== 'all') {
         params.status = filter;
       }
 
+      if (roleFilter !== 'all') {
+        params.role = roleFilter;
+      }
+
+      console.log('📄 Fetching payment history:', { page, filter, roleFilter, reset });
       const response = await paymentService.getPaymentHistory(params);
-      setPayments(response.data || []);
+      console.log('📄 Payment history response:', { 
+        dataLength: response?.data?.length, 
+        pagination: response?.pagination 
+      });
+      
+      if (reset) {
+        setPayments(response.data || []);
+      } else {
+        setPayments(prev => [...prev, ...(response.data || [])]);
+      }
+      
+      if (response.pagination) {
+        console.log('📄 Updating pagination:', response.pagination);
+        setPagination(response.pagination);
+      } else {
+        console.warn('⚠️ No pagination in response!');
+      }
     } catch (error) {
       console.error('Error fetching payment history:', error);
       Alert.alert('Error', 'Failed to load payment history');
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setLoadingMore(false);
     }
   };
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchPaymentHistory();
+    fetchPaymentHistory(true);
   };
+
+  const loadMore = () => {
+    console.log('📄 loadMore called:', { 
+      loadingMore, 
+      current_page: pagination.current_page, 
+      last_page: pagination.last_page,
+      hasMorePages: pagination.current_page < pagination.last_page
+    });
+    if (!loadingMore && pagination.current_page < pagination.last_page) {
+      console.log('📄 Loading next page...');
+      fetchPaymentHistory(false);
+    } else {
+      console.log('⚠️ Cannot load more:', { loadingMore, atLastPage: pagination.current_page >= pagination.last_page });
+    }
+  };
+
+  const hasMorePages = pagination.current_page < pagination.last_page;
 
   const getStatusColor = (status) => {
     switch (status) {
@@ -178,8 +234,9 @@ const PaymentHistoryScreen = ({ navigation }) => {
         <View style={{ width: 24 }} />
       </View>
 
-      {/* Filter Tabs */}
+      {/* Status Filter Tabs */}
       <View style={styles.filterContainer}>
+        <Text style={styles.filterLabel}>Status:</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {['all', 'success', 'pending', 'failed'].map((filterOption) => (
             <TouchableOpacity
@@ -203,6 +260,32 @@ const PaymentHistoryScreen = ({ navigation }) => {
         </ScrollView>
       </View>
 
+      {/* Role Filter Tabs */}
+      <View style={styles.filterContainer}>
+        <Text style={styles.filterLabel}>Role:</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {['all', 'tenant', 'landlord'].map((roleOption) => (
+            <TouchableOpacity
+              key={roleOption}
+              style={[
+                styles.filterTab,
+                roleFilter === roleOption && styles.filterTabActive,
+              ]}
+              onPress={() => setRoleFilter(roleOption)}
+            >
+              <Text
+                style={[
+                  styles.filterTabText,
+                  roleFilter === roleOption && styles.filterTabTextActive,
+                ]}
+              >
+                {roleOption.charAt(0).toUpperCase() + roleOption.slice(1)}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+
       {/* Payments List */}
       <ScrollView
         style={styles.content}
@@ -211,6 +294,15 @@ const PaymentHistoryScreen = ({ navigation }) => {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
       >
+        {/* Pagination Info */}
+        {pagination.total > 0 && (
+          <View style={styles.paginationInfo}>
+            <Text style={styles.paginationText}>
+              Showing {payments.length} of {pagination.total} payments
+            </Text>
+          </View>
+        )}
+
         {payments.length === 0 ? (
           <View style={styles.emptyContainer}>
             <MaterialIcons name="receipt" size={80} color="#ccc" />
@@ -224,6 +316,35 @@ const PaymentHistoryScreen = ({ navigation }) => {
         ) : (
           <View style={styles.paymentsList}>
             {payments.map(renderPaymentCard)}
+            
+            {/* Load More Button */}
+            {hasMorePages && (
+              <TouchableOpacity
+                style={styles.loadMoreButton}
+                onPress={loadMore}
+                disabled={loadingMore}
+              >
+                {loadingMore ? (
+                  <ActivityIndicator size="small" color="#4CAF50" />
+                ) : (
+                  <>
+                    <MaterialIcons name="expand-more" size={20} color="#4CAF50" />
+                    <Text style={styles.loadMoreText}>
+                      Load More ({pagination.total - payments.length} remaining)
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
+            
+            {/* End of List Indicator */}
+            {!hasMorePages && payments.length > 0 && (
+              <View style={styles.endOfListContainer}>
+                <Text style={styles.endOfListText}>
+                  That's all your payments
+                </Text>
+              </View>
+            )}
           </View>
         )}
       </ScrollView>
@@ -265,8 +386,17 @@ const styles = StyleSheet.create({
   filterContainer: {
     backgroundColor: 'white',
     paddingVertical: 10,
+    paddingHorizontal: 15,
     borderBottomWidth: 1,
     borderBottomColor: '#eee',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  filterLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#333',
+    marginRight: 10,
   },
   filterTab: {
     paddingHorizontal: 20,
@@ -402,6 +532,48 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#999',
     marginTop: 8,
+  },
+  paginationInfo: {
+    backgroundColor: '#E8F5E9',
+    paddingVertical: 8,
+    paddingHorizontal: 15,
+    marginHorizontal: 15,
+    marginTop: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  paginationText: {
+    fontSize: 13,
+    color: '#4CAF50',
+    fontWeight: '500',
+  },
+  loadMoreButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'white',
+    borderRadius: 10,
+    paddingVertical: 15,
+    marginTop: 10,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#4CAF50',
+    borderStyle: 'dashed',
+  },
+  loadMoreText: {
+    color: '#4CAF50',
+    fontSize: 14,
+    fontWeight: '600',
+    marginLeft: 8,
+  },
+  endOfListContainer: {
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+  endOfListText: {
+    fontSize: 13,
+    color: '#999',
+    fontStyle: 'italic',
   },
 });
 
