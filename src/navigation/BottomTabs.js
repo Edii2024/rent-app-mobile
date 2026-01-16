@@ -9,6 +9,7 @@ import * as NavigationBar from 'expo-navigation-bar';
 import HomeScreen from '../screens/HomeScreen';
 import SearchAndFilterScreen from '../screens/SearchAndFilterScreen';
 import PropertyDetailScreen from '../screens/PropertyDetailScreen';
+import PropertyRatingsScreen from '../screens/PropertyRatingsScreen';
 import SendInquiryScreen from '../screens/SendInquiryScreen';
 import PaymentScreen from '../screens/PaymentScreen';
 import ReportsScreen from '../screens/ReportsScreen';
@@ -33,6 +34,7 @@ const HomeStack = () => (
   <Stack.Navigator screenOptions={{ headerShown: false }}>
     <Stack.Screen name="HomeBase" component={HomeScreen} />
     <Stack.Screen name="PropertyDetail" component={PropertyDetailScreen} />
+    <Stack.Screen name="PropertyRatings" component={PropertyRatingsScreen} />
     <Stack.Screen name="Notifications" component={NotificationsScreen} />
     <Stack.Screen name="SendInquiry" component={SendInquiryScreen} />
     <Stack.Screen name="PaymentOptions" component={PaymentScreen} />
@@ -49,6 +51,7 @@ const SearchStack = () => (
   <Stack.Navigator screenOptions={{ headerShown: false }}>
     <Stack.Screen name="SearchBase" component={SearchAndFilterScreen} />
     <Stack.Screen name="PropertyDetail" component={PropertyDetailScreen} />
+    <Stack.Screen name="PropertyRatings" component={PropertyRatingsScreen} />
     <Stack.Screen name="PropertyList" component={HomeScreen} />
     <Stack.Screen name="Notifications" component={NotificationsScreen} />
     <Stack.Screen name="SendInquiry" component={SendInquiryScreen} />
@@ -72,6 +75,7 @@ const ProfileStack = () => (
     <Stack.Screen name="ProfileBase" component={ProfileScreen} />
     <Stack.Screen name="Nawec" component={SendInquiryScreen} />
     <Stack.Screen name="PropertyDetail" component={PropertyDetailScreen} />
+    <Stack.Screen name="PropertyRatings" component={PropertyRatingsScreen} />
     <Stack.Screen name="PlanSelection" component={PlanSelectionScreen} />
     <Stack.Screen name="PaymentWebView" component={PaymentWebViewScreen} />
     <Stack.Screen name="SubscriptionPayment" component={SubscriptionPaymentScreen} />

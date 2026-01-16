@@ -453,6 +453,28 @@ const PropertyDetailScreen = ({ route, navigation }) => {
             </View>
           </View>
         </View>
+
+        {/* Ratings & Reviews */}
+        <View style={styles.section}>
+          <TouchableOpacity
+            style={styles.ratingsButton}
+            onPress={() =>
+              navigation.navigate('PropertyRatings', {
+                propertyId: id,
+                propertyTitle: title,
+              })
+            }
+          >
+            <View style={styles.ratingsButtonLeft}>
+              <MaterialIcons name="star" size={24} color="#FFD700" />
+              <View style={styles.ratingsButtonText}>
+                <Text style={styles.ratingsTitle}>Ratings & Reviews</Text>
+                <Text style={styles.ratingsSubtitle}>See what tenants say</Text>
+              </View>
+            </View>
+            <MaterialIcons name="chevron-right" size={24} color="#999" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Action Buttons */}
@@ -897,6 +919,37 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginLeft: 8,
     fontSize: 14,
+  },
+  ratingsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 15,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  ratingsButtonLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  ratingsButtonText: {
+    marginLeft: 12,
+  },
+  ratingsTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  ratingsSubtitle: {
+    fontSize: 13,
+    color: '#666',
+    marginTop: 2,
   },
   ownerPropertyBar: {
     position: 'absolute',

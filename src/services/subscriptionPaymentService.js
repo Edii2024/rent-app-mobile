@@ -64,9 +64,19 @@ class SubscriptionPaymentService {
         payment: response.data.payment,
       };
     } catch (error) {
+      const status = error.response?.status;
+      const errorMsg = error.response?.data?.message || 'Payment verification failed';
+      
+      // Check for specific error conditions
+      const isNotFound = status === 404;
+      const isRateLimited = status === 429;
+      
       return {
         success: false,
-        error: error.response?.data?.message || 'Payment verification failed',
+        error: errorMsg,
+        isNotFound,
+        isRateLimited,
+        shouldRetry: !isNotFound && !isRateLimited, // Only retry on transient errors
       };
     }
   }
@@ -233,9 +243,11 @@ class SubscriptionPaymentService {
   /**
    * Handle return from ModemPay gateway
    * @param {string} reference - Payment reference
+   * @param {number} maxRetries - Maximum number of retry attempts (default: 3)
+   * @param {number} retryDelay - Delay between retries in ms (default: 2000)
    */
-  async handleModemPayReturn(reference) {
-    console.log('🔄 handleModemPayReturn: verifying payment', { reference });
+  async handleModemPayReturn(reference, maxRetries = 3, retryDelay = 2000) {
+    console.log('🔄 handleModemPayReturn: verifying payment', { reference, maxRetries });
     
     if (!reference) {
       console.error('❌ handleModemPayReturn: reference is null/undefined!');
@@ -245,24 +257,83 @@ class SubscriptionPaymentService {
       };
     }
     
-    // Step 1: Verify payment
-    const verifyResult = await this.verifyPayment(reference);
+    // Validate reference format (should start with SUB- or MP- or similar)
+    if (__DEV__ && reference.startsWith('DEV-MOCK-')) {
+      console.warn('⚠️ DEV MODE: Using mock reference, skipping verification');
+      return {
+        success: false,
+        error: 'Cannot verify mock payment reference. Please use a real payment.',
+      };
+    }
+    
+    // Step 1: Verify payment with retry logic
+    let verifyResult = null;
+    let attemptCount = 0;
+    
+    while (attemptCount < maxRetries) {
+      attemptCount++;
+      console.log(`🔄 Verification attempt ${attemptCount}/${maxRetries}`);
+      
+      verifyResult = await this.verifyPayment(reference);
 
-    console.log('📋 handleModemPayReturn: verifyResult', {
-      success: verifyResult.success,
-      status: verifyResult.payment?.status
-    });
+      console.log('📋 handleModemPayReturn: verifyResult', {
+        attempt: attemptCount,
+        success: verifyResult.success,
+        status: verifyResult.payment?.status,
+        error: verifyResult.error,
+        isNotFound: verifyResult.isNotFound,
+        isRateLimited: verifyResult.isRateLimited,
+      });
 
-    if (!verifyResult.success) {
-      console.error('❌ Verification failed:', verifyResult.error);
-      return verifyResult;
+      // If payment is not found, don't retry
+      if (verifyResult.isNotFound) {
+        console.error('❌ Payment not found, stopping retries');
+        return {
+          success: false,
+          error: 'Payment not found. Please ensure you completed the payment and try again. If the issue persists, contact support.',
+          isNotFound: true,
+        };
+      }
+      
+      // If rate limited, don't retry
+      if (verifyResult.isRateLimited) {
+        console.error('❌ Rate limited, stopping retries');
+        return {
+          success: false,
+          error: 'Too many verification attempts. Please wait a moment and try again.',
+          isRateLimited: true,
+        };
+      }
+      
+      // If successful, break out of retry loop
+      if (verifyResult.success) {
+        break;
+      }
+      
+      // Wait before retrying (unless this was the last attempt)
+      if (attemptCount < maxRetries && verifyResult.shouldRetry) {
+        console.log(`⏳ Waiting ${retryDelay}ms before retry...`);
+        await new Promise(resolve => setTimeout(resolve, retryDelay));
+      } else {
+        console.log('❌ No more retries or should not retry');
+        break;
+      }
+    }
+
+    if (!verifyResult || !verifyResult.success) {
+      console.error('❌ Verification failed after all attempts:', verifyResult?.error);
+      return verifyResult || {
+        success: false,
+        error: 'Payment verification failed after multiple attempts',
+      };
     }
 
     if (verifyResult.payment.status !== 'completed') {
       console.warn('⚠️ Payment not completed:', verifyResult.payment.status);
       return {
         success: false,
-        error: 'Payment was not completed successfully',
+        error: `Payment status is '${verifyResult.payment.status}'. Please complete the payment and try again.`,
+        payment: verifyResult.payment,
       };
     }
 

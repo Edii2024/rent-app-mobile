@@ -32,6 +32,9 @@ const SubscriptionPaymentScreen = () => {
   const [canGoBack, setCanGoBack] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verificationMessage, setVerificationMessage] = useState('');
+  const verificationInProgress = useRef(false);
+  const verificationCompleted = useRef(false);
+  const verifiedReference = useRef(null);
 
   useEffect(() => {
     const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -69,25 +72,60 @@ const SubscriptionPaymentScreen = () => {
     ) {
       console.log('✅ Payment success detected, initial reference:', routeReference);
       
-      // CRITICAL: Prioritize reference from URL params (backend's actual reference) over route param
+      // Skip if verification already completed
+      if (verificationCompleted.current) {
+        console.log('⏭️ Verification already completed, skipping');
+        return;
+      }
+      
+      // CRITICAL: Prioritize SUB- reference (our backend reference) over MP- (ModemPay transaction ID)
       let foundRef = null;
       
       try {
         const parsed = new URL(url);
         const q = parsed.searchParams;
-        // Priority: reference (SUB-*) > transaction_id (MP-*) > payment_reference > routeReference
-        foundRef = q.get('reference') || q.get('transaction_id') || q.get('payment_reference') || q.get('tx') || routeReference;
+        
+        // Get all possible references
+        const reference = q.get('reference');
+        const transactionId = q.get('transaction_id');
+        const paymentRef = q.get('payment_reference');
+        const tx = q.get('tx');
+        
+        // Priority logic: SUB- reference > any other reference > transaction_id as last resort
+        if (reference && reference.startsWith('SUB-')) {
+          foundRef = reference;
+        } else if (paymentRef && paymentRef.startsWith('SUB-')) {
+          foundRef = paymentRef;
+        } else if (reference) {
+          foundRef = reference;
+        } else if (paymentRef) {
+          foundRef = paymentRef;
+        } else if (tx) {
+          foundRef = tx;
+        } else if (transactionId && !routeReference?.startsWith('SUB-')) {
+          // Only use transaction_id if we don't have routeReference starting with SUB-
+          foundRef = transactionId;
+        } else {
+          foundRef = routeReference;
+        }
+        
         console.log('🔍 Extracted from URL params:', {
-          reference: q.get('reference'),
-          transaction_id: q.get('transaction_id'),
-          payment_reference: q.get('payment_reference'),
-          tx: q.get('tx'),
-          routeReference: routeReference,
+          reference,
+          transaction_id: transactionId,
+          payment_reference: paymentRef,
+          tx,
+          routeReference,
           finalRef: foundRef
         });
+        
+        // If we've already verified this exact reference, skip
+        if (verifiedReference.current === foundRef) {
+          console.log('⏭️ Already verified this reference, skipping');
+          return;
+        }
       } catch (e) {
         console.log('⚠️ URL parsing failed, trying regex:', e.message);
-        const m = url.match(/reference=([^&]+)/) || url.match(/transaction_id=([^&]+)/);
+        const m = url.match(/reference=([^&]+)/);
         if (m && m[1]) {
           foundRef = decodeURIComponent(m[1]);
           console.log('🔍 Extracted via regex:', foundRef);
@@ -107,6 +145,8 @@ const SubscriptionPaymentScreen = () => {
       }
 
       console.log('🎯 Final reference to verify:', foundRef);
+      // Track that we're about to verify this reference
+      verifiedReference.current = foundRef;
       // Start verification flow
       verifyPaymentAndActivate(foundRef);
     }
@@ -180,6 +220,12 @@ const SubscriptionPaymentScreen = () => {
   };
 
   const verifyPaymentAndActivate = async (refToUse) => {
+    // Prevent multiple simultaneous verification calls
+    if (verificationInProgress.current) {
+      console.log('⚠️ Verification already in progress, ignoring duplicate call');
+      return;
+    }
+    
     const ref = refToUse || routeReference || effectiveReference;
     
     console.log('💳 verifyPaymentAndActivate called:', { refToUse, routeReference, effectiveReference, finalRef: ref });
@@ -187,31 +233,25 @@ const SubscriptionPaymentScreen = () => {
     if (!ref) {
       console.error('❌ Payment reference is missing!');
       
-      if (__DEV__) {
-        // In dev mode, offer to use mock
-        Alert.alert(
-          'Missing Reference (DEV)',
-          'Payment reference is missing. Would you like to use a mock reference for testing?',
-          [
-            { text: 'Cancel', onPress: () => navigation.goBack() },
-            { 
-              text: 'Use Mock', 
-              onPress: () => {
-                const mockRef = `DEV-MOCK-${Date.now()}`;
-                console.log('🔧 Using mock reference:', mockRef);
-                verifyPaymentAndActivate(mockRef);
-              }
-            },
-          ]
-        );
-      } else {
-        Alert.alert('No reference', 'Payment reference is missing; cannot verify payment. Please contact support.', [
-          { text: 'OK', onPress: () => navigation.goBack() },
-        ]);
-      }
+      Alert.alert(
+        'Missing Reference',
+        'Payment reference is missing. Please complete the payment and return to verify.',
+        [{ text: 'OK', onPress: () => navigation.goBack() }]
+      );
+      return;
+    }
+    
+    // Reject mock references
+    if (__DEV__ && ref.startsWith('DEV-MOCK-')) {
+      Alert.alert(
+        'Mock Reference (DEV)',
+        'Cannot verify mock payment reference. Please use the real payment flow.',
+        [{ text: 'OK', onPress: () => navigation.goBack() }]
+      );
       return;
     }
 
+    verificationInProgress.current = true;
     setVerifying(true);
     setVerificationMessage('Verifying payment...');
     console.log('🔄 Starting verification for reference:', ref);
@@ -220,8 +260,39 @@ const SubscriptionPaymentScreen = () => {
       const result = await subscriptionPaymentService.handleModemPayReturn(ref);
 
       if (!result || !result.success) {
-        Alert.alert('Verification Failed', result?.error || 'Payment verification failed.');
+        verificationInProgress.current = false;
         setVerifying(false);
+        
+        // Handle specific error cases
+        if (result?.isNotFound) {
+          Alert.alert(
+            'Payment Not Found',
+            'We could not find this payment in our system. This may mean:\n\n' +
+            '• The payment was not completed\n' +
+            '• The payment is still being processed\n' +
+            '• There was an error during payment\n\n' +
+            'Please check your payment status or contact support.',
+            [
+              { text: 'Go Back', onPress: () => navigation.goBack() },
+              { text: 'Try Again', onPress: () => { verificationInProgress.current = false; verifyPaymentAndActivate(ref); } },
+            ]
+          );
+        } else if (result?.isRateLimited) {
+          Alert.alert(
+            'Too Many Attempts',
+            'You have made too many verification attempts. Please wait a moment before trying again.',
+            [{ text: 'OK', onPress: () => navigation.goBack() }]
+          );
+        } else {
+          Alert.alert(
+            'Verification Failed',
+            result?.error || 'Payment verification failed. Please try again.',
+            [
+              { text: 'Go Back', onPress: () => navigation.goBack() },
+              { text: 'Retry', onPress: () => { verificationInProgress.current = false; verifyPaymentAndActivate(ref); } },
+            ]
+          );
+        }
         return;
       }
 
@@ -254,39 +325,72 @@ const SubscriptionPaymentScreen = () => {
 
       const navigateToHome = () => {
         try {
-          // Preferred: navigate to Main -> Home -> HomeBase
-          navigation.navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+          // First attempt: Navigate to HomeBase in current stack
+          navigation.navigate('HomeBase');
+          console.log('✅ Navigated to HomeBase via current stack');
           return;
-        } catch (e) {}
+        } catch (e) {
+          console.log('⚠️ Failed to navigate to HomeBase:', e.message);
+        }
 
         try {
-          // If nested, ask parent to perform the same
-          navigation.getParent?.()?.navigate?.('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+          // Second attempt: Use popToTop to go back to the root of the stack
+          navigation.popToTop();
+          console.log('✅ Popped to top of stack');
           return;
-        } catch (e) {}
+        } catch (e) {
+          console.log('⚠️ Failed to popToTop:', e.message);
+        }
 
         try {
-          // Use global navigation service when available
-          if (isReadyRef.current) {
-            navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+          // Third attempt: Use global navigation service if available
+          if (isReadyRef.current && navigate) {
+            navigate('HomeBase');
+            console.log('✅ Navigated via global navigation service');
             return;
           }
-        } catch (e) {}
+        } catch (e) {
+          console.log('⚠️ Failed to use global navigation:', e.message);
+        }
 
         try {
-          // Fallback: pop back
+          // Fourth attempt: Get root navigator and navigate to Main
+          const root = navigation.getParent();
+          if (root) {
+            root.navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+            console.log('✅ Navigated via root navigator');
+            return;
+          }
+        } catch (e) {
+          console.log('⚠️ Failed to navigate via root:', e.message);
+        }
+
+        try {
+          // Final fallback: just go back
           navigation.goBack();
-        } catch (e) {}
+          console.log('✅ Navigated back as fallback');
+        } catch (e) {
+          console.error('❌ All navigation attempts failed:', e.message);
+        }
       };
 
       Alert.alert('Success', 'Payment verified and subscription activated.', [
         { text: 'OK', onPress: navigateToHome },
       ]);
+      verificationInProgress.current = false;
+      verificationCompleted.current = true;
     } catch (error) {
-      console.error('verifyPaymentAndActivate error', error);
-      Alert.alert('Error', 'An error occurred while verifying payment. Please contact support.', [
-        { text: 'OK', onPress: () => navigation.goBack() },
-      ]);
+      console.error('❌ verifyPaymentAndActivate error:', error);
+      verificationInProgress.current = false;
+      setVerifying(false);
+      Alert.alert(
+        'Error',
+        'An unexpected error occurred during verification. Please try again.',
+        [
+          { text: 'Go Back', onPress: () => navigation.goBack() },
+          { text: 'Retry', onPress: () => { verificationInProgress.current = false; verifyPaymentAndActivate(ref); } },
+        ]
+      );
     } finally {
       setVerifying(false);
     }

@@ -99,22 +99,37 @@ const HomeScreen = ({ navigation, route }) => {
     }
 
     loadProperties(route?.params?.filters || null);
-    // Check for unread notifications on mount
-    checkUnreadNotifications();
     
-    // Set up periodic check every 2 minutes
-    const notificationInterval = setInterval(() => {
+    // Check for unread notifications on mount (only for landlords and property owners)
+    if (shouldShowNotifications()) {
       checkUnreadNotifications();
-    }, 120000); // 120000ms = 2 minutes
-    
-    // Clean up interval on unmount
-    return () => {
-      clearInterval(notificationInterval);
-    };
+      
+      // Set up periodic check every 2 minutes
+      const notificationInterval = setInterval(() => {
+        checkUnreadNotifications();
+      }, 120000); // 120000ms = 2 minutes
+      
+      // Clean up interval on unmount
+      return () => {
+        clearInterval(notificationInterval);
+      };
+    }
     // Reload when filters change (coming from Search screen) or when auth state changes
   }, [route?.params?.filters, user]);
 
+  // Check if user should see notifications (only landlords and property owners)
+  const shouldShowNotifications = () => {
+    if (!user || !user.role) return false;
+    const role = user.role.toLowerCase();
+    return role === 'landlord' || role === 'property_owner' || role === 'property owner';
+  };
+
   const checkUnreadNotifications = async () => {
+    // Double-check role before fetching
+    if (!shouldShowNotifications()) {
+      return;
+    }
+    
     try {
       const count = await notificationService.getUnreadCount();
       if (count > 0) {
@@ -407,8 +422,8 @@ const HomeScreen = ({ navigation, route }) => {
 
   return (
     <View style={styles.container}>
-      {/* Unread Notification Toast */}
-      {showToast && (
+      {/* Unread Notification Toast - Only for landlords and property owners */}
+      {showToast && shouldShowNotifications() && (
         <Animated.View
           style={[
             styles.toastContainer,

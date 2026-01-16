@@ -54,8 +54,9 @@ const PaymentPollingScreen = () => {
       },
       onSuccess: async (data) => {
         if (!mounted) return;
-        setMessage('Payment confirmed. Activating subscription...');
+        setMessage('Payment confirmed successfully!');
         setStatus('completed');
+        
         try {
           const activateResult = await subscriptionService.activateSubscription();
           const subscriptionObj = activateResult?.subscription || activateResult?.data || activateResult || null;
@@ -70,21 +71,27 @@ const PaymentPollingScreen = () => {
           // ignore activation failure
         }
 
-        // Short delay then navigate to main listings. Use navigate instead of reset
-        // to avoid issues when navigator state differs; navigation.navigate will
-        // route into nested navigators when configured.
-        setTimeout(() => {
-          try {
-            navigation.navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
-          } catch (e) {
-            try {
-              navigation.navigate('HomeBase');
-            } catch (e2) {
-              // final fallback: goBack to root
-              navigation.popToTop && navigation.popToTop();
+        // Show success alert before navigating
+        Alert.alert(
+          '✅ Payment Successful',
+          'Your rent payment has been confirmed and processed successfully.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                try {
+                  navigation.navigate('HomeBase');
+                } catch (e) {
+                  try {
+                    navigation.popToTop?.();
+                  } catch (e2) {
+                    navigation.goBack();
+                  }
+                }
+              }
             }
-          }
-        }, 800);
+          ]
+        );
       },
       onError: (err) => {
         if (!mounted) return;

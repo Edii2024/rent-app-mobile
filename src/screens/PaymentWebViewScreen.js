@@ -317,27 +317,29 @@ const PaymentWebViewScreen = () => {
           // ignore: best-effort refresh
         }
 
-        // Small delay so user sees confirmation UI
-        await new Promise((res) => setTimeout(res, 900));
-
-        // Redirect to Properties screen: prefer parent/root navigation then global helper
-        const navigateToHome = () => {
-          try {
-            navigation.getParent?.()?.navigate?.('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
-            return;
-          } catch (e) {}
-
-          try {
-            if (isReadyRef.current) {
-              navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
-              return;
+        // Show success alert with navigation
+        Alert.alert(
+          '✅ Payment Successful',
+          flow === 'subscription' 
+            ? 'Your subscription payment has been confirmed and your subscription is now active!'
+            : 'Your rent payment has been confirmed and processed successfully.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                try {
+                  navigation.navigate('HomeBase');
+                } catch (e) {
+                  try {
+                    navigation.popToTop?.();
+                  } catch (e2) {
+                    navigation.goBack();
+                  }
+                }
+              }
             }
-          } catch (e) {}
-
-          try { navigation.popToTop && navigation.popToTop(); } catch (e) {}
-        };
-
-        navigateToHome();
+          ]
+        );
       } else {
         Alert.alert('Verification Failed', response?.message || 'Please contact support if payment was deducted.', [
           { text: 'OK', onPress: () => navigation.goBack() },
