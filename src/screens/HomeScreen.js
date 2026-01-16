@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -7,8 +7,10 @@ import {
   ActivityIndicator,
   RefreshControl,
   TouchableOpacity,
+  Animated,
 } from 'react-native';
-import { propertyService } from '../services';
+import { MaterialIcons } from '@expo/vector-icons';
+import { propertyService, notificationService } from '../services';
 
 const subscriptionService = {
   checkStatus: async () => ({ has_active_subscription: false }),
@@ -32,6 +34,12 @@ const HomeScreen = ({ navigation, route }) => {
   const [subscriptionInfo, setSubscriptionInfo] = useState(null);
   const favorites = useFavoritesStore((state) => state.favorites);
   const { user } = useAuthStore();
+  
+  // Toast notification state
+  const [showToast, setShowToast] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const toastOpacity = useRef(new Animated.Value(0)).current;
+  const toastTranslateY = useRef(new Animated.Value(-100)).current;
 
   // Handle return from payment - clear subscription state and reload
   useEffect(() => {
@@ -91,8 +99,84 @@ const HomeScreen = ({ navigation, route }) => {
     }
 
     loadProperties(route?.params?.filters || null);
+    // Check for unread notifications on mount
+    checkUnreadNotifications();
+    
+    // Set up periodic check every 2 minutes
+    const notificationInterval = setInterval(() => {
+      checkUnreadNotifications();
+    }, 120000); // 120000ms = 2 minutes
+    
+    // Clean up interval on unmount
+    return () => {
+      clearInterval(notificationInterval);
+    };
     // Reload when filters change (coming from Search screen) or when auth state changes
   }, [route?.params?.filters, user]);
+
+  const checkUnreadNotifications = async () => {
+    try {
+      const count = await notificationService.getUnreadCount();
+      if (count > 0) {
+        setUnreadCount(count);
+        // Only show toast if not already showing
+        if (!showToast) {
+          showToastNotification();
+        }
+      }
+    } catch (error) {
+      // Silently fail - not critical
+      console.log('Failed to check unread notifications:', error);
+    }
+  };
+
+  const showToastNotification = () => {
+    setShowToast(true);
+    
+    // Animate in
+    Animated.parallel([
+      Animated.timing(toastOpacity, {
+        toValue: 1,
+        duration: 300,
+        useNativeDriver: true,
+      }),
+      Animated.spring(toastTranslateY, {
+        toValue: 0,
+        tension: 50,
+        friction: 8,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    // Auto-dismiss after 5 seconds
+    setTimeout(() => {
+      hideToast();
+    }, 5000);
+  };
+
+  const hideToast = () => {
+    Animated.parallel([
+      Animated.timing(toastOpacity, {
+        toValue: 0,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+      Animated.timing(toastTranslateY, {
+        toValue: -100,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setShowToast(false);
+    });
+  };
+
+  const handleToastPress = () => {
+    hideToast();
+    navigation.navigate('Profile', {
+      screen: 'Notifications',
+    });
+  };
 
   const loadProperties = async (incomingFilters = null) => {
     try {
@@ -323,6 +407,38 @@ const HomeScreen = ({ navigation, route }) => {
 
   return (
     <View style={styles.container}>
+      {/* Unread Notification Toast */}
+      {showToast && (
+        <Animated.View
+          style={[
+            styles.toastContainer,
+            {
+              opacity: toastOpacity,
+              transform: [{ translateY: toastTranslateY }],
+            },
+          ]}
+        >
+          <TouchableOpacity
+            style={styles.toast}
+            onPress={handleToastPress}
+            activeOpacity={0.9}
+          >
+            <View style={styles.toastContent}>
+              <MaterialIcons name="notifications-active" size={24} color="#fff" />
+              <View style={styles.toastTextContainer}>
+                <Text style={styles.toastTitle}>New Notifications</Text>
+                <Text style={styles.toastMessage}>
+                  You have {unreadCount} unread {unreadCount === 1 ? 'notification' : 'notifications'}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity onPress={hideToast} style={styles.toastClose}>
+              <MaterialIcons name="close" size={20} color="#fff" />
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </Animated.View>
+      )}
+
       <FlatList
         data={properties}
         renderItem={({ item }) => (
@@ -433,6 +549,50 @@ const styles = StyleSheet.create({
     color: '#4CAF50',
     fontSize: 14,
     fontWeight: '600',
+  },
+  toastContainer: {
+    position: 'absolute',
+    top: 10,
+    left: 16,
+    right: 16,
+    zIndex: 1000,
+  },
+  toast: {
+    backgroundColor: '#4CAF50',
+    borderRadius: 12,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  toastContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  toastTextContainer: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  toastTitle: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  toastMessage: {
+    color: '#fff',
+    fontSize: 13,
+    opacity: 0.9,
+  },
+  toastClose: {
+    padding: 4,
+    marginLeft: 8,
   },
 });
 

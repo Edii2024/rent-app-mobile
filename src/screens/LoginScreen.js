@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
-import { authService, subscriptionService } from '../services';
+import { authService, subscriptionService, notificationService } from '../services';
 import { navigate, isReadyRef } from '../navigation/NavigationService';
 import { parseApiError } from '../utils/errorHandler';
 
@@ -98,6 +98,9 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
         setUser(response.user);
         console.debug('LoginScreen: setUser called', response.user?.id ? `id=${response.user.id}` : response.user);
       }
+
+      // Prefetch notifications in background for faster loading
+      notificationService.prefetchNotifications().catch(() => {});
 
       // After login, first navigate to Home immediately, then check subscription
 

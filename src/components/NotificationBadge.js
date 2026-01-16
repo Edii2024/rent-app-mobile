@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { notificationService } from '../services/notificationService';
+import { notificationService } from '../services';
 
 const NotificationBadge = ({ style }) => {
   const [unreadCount, setUnreadCount] = useState(0);

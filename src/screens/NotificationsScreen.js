@@ -10,7 +10,7 @@ import {
   Alert,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { notificationService } from '../services/notificationService';
+import { notificationService } from '../services';
 import { useNavigation } from '@react-navigation/native';
 
 const NotificationsScreen = () => {
@@ -23,7 +23,6 @@ const NotificationsScreen = () => {
 
   useEffect(() => {
     loadNotifications();
-    loadUnreadCount();
   }, [filter]);
 
   const loadNotifications = async () => {
@@ -31,6 +30,7 @@ const NotificationsScreen = () => {
       setLoading(true);
       const data = await notificationService.getNotifications(1, filter === 'unread');
       setNotifications(data.data || []);
+      // Backend already returns unread_count in meta - no need for separate call
       if (data.meta) {
         setUnreadCount(data.meta.unread_count || 0);
       }
@@ -39,15 +39,6 @@ const NotificationsScreen = () => {
       Alert.alert('Error', 'Failed to load notifications');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const loadUnreadCount = async () => {
-    try {
-      const count = await notificationService.getUnreadCount();
-      setUnreadCount(count);
-    } catch (error) {
-      console.error('Failed to load unread count:', error);
     }
   };
 
@@ -60,6 +51,8 @@ const NotificationsScreen = () => {
   const handleMarkAsRead = async (notificationId) => {
     try {
       await notificationService.markAsRead(notificationId);
+      // Invalidate cache since data changed
+      notificationService.invalidateCache();
       setNotifications((prev) =>
         prev.map((n) =>
           n.id === notificationId ? { ...n, read_at: new Date().toISOString() } : n
@@ -74,6 +67,8 @@ const NotificationsScreen = () => {
   const handleMarkAllAsRead = async () => {
     try {
       await notificationService.markAllAsRead();
+      // Invalidate cache since data changed
+      notificationService.invalidateCache();
       setNotifications((prev) =>
         prev.map((n) => ({ ...n, read_at: new Date().toISOString() }))
       );
@@ -96,6 +91,8 @@ const NotificationsScreen = () => {
           onPress: async () => {
             try {
               await notificationService.deleteNotification(notificationId);
+              // Invalidate cache since data changed
+              notificationService.invalidateCache();
               setNotifications((prev) => prev.filter((n) => n.id !== notificationId));
             } catch (error) {
               Alert.alert('Error', 'Failed to delete notification');
@@ -116,9 +113,9 @@ const NotificationsScreen = () => {
     const data = notification.data || {};
     
     if (data.type === 'payment_processed') {
-      // Navigate to payment history or receipt
+      // Navigate to Profile screen where payment history is shown
       if (data.payment_id) {
-        navigation.navigate('PaymentHistory');
+        navigation.navigate('Profile', { screen: 'ProfileBase' });
       }
     } else if (data.type === 'rent_reminder' || data.type === 'rent_overdue') {
       if (data.property_id) {

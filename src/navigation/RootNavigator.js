@@ -22,6 +22,7 @@ import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
 import AccountSettingsScreen from '../screens/AccountSettingsScreen';
 import MyPropertiesScreen from '../screens/MyPropertiesScreen';
 import NotificationSettingsScreen from '../screens/NotificationSettingsScreen';
+import NotificationsScreen from '../screens/NotificationsScreen';
 import HelpSupportScreen from '../screens/HelpSupportScreen';
 import PrivacyPolicyScreen from '../screens/PrivacyPolicyScreen';
 import AddPropertyScreen from '../screens/AddPropertyScreen';
@@ -72,6 +73,7 @@ const HomeStack = () => {
       }}
     >
       <Stack.Screen name="HomeBase" component={HomeScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
       <Stack.Screen name="SendInquiry" component={SendInquiryScreen} />
       <Stack.Screen name="PaymentOptions" component={PaymentScreen} />
       {/* Alias for legacy callers using 'PaymentScreen' */}
@@ -94,6 +96,7 @@ const SearchStack = () => {
     >
       <Stack.Screen name="SearchBase" component={SearchAndFilterScreen} />
       <Stack.Screen name="PropertyList" component={HomeScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
       <Stack.Screen name="SendInquiry" component={SendInquiryScreen} />
       {/* Alias for legacy callers using 'PaymentScreen' */}
       <Stack.Screen name="PaymentScreen" component={PaymentScreen} />
@@ -113,6 +116,7 @@ const ReportsStack = () => {
       }}
     >
       <Stack.Screen name="ReportsBase" component={ReportsScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
     </Stack.Navigator>
   );
 };
@@ -132,6 +136,7 @@ const ProfileStack = () => {
       <Stack.Screen name="AccountSettings" component={AccountSettingsScreen} />
       <Stack.Screen name="MyProperties" component={MyPropertiesScreen} />
       <Stack.Screen name="AddProperty" component={AddPropertyScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
       <Stack.Screen name="NotificationSettings" component={NotificationSettingsScreen} />
       <Stack.Screen name="HelpSupport" component={HelpSupportScreen} />
       <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} />

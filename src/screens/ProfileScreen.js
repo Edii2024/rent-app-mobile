@@ -10,6 +10,7 @@ import {
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
 import { paymentService } from '../services';
+import NotificationBadge from '../components/NotificationBadge';
 
 const subscriptionService = {
   getCurrentSubscription: async () => ({ subscription: null }),
@@ -116,12 +117,6 @@ const ProfileScreen = ({ navigation }) => {
   };
 
   const menuItems = [
-        {
-          icon: 'bolt',
-          title: 'NAWEC Calculator',
-          subtitle: 'Preview units and track tokens',
-          onPress: () => navigation.push('Nawec'),
-        },
     {
       icon: 'person',
       title: 'Account Settings',
@@ -165,6 +160,17 @@ const ProfileScreen = ({ navigation }) => {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Header */}
         <View style={styles.header}>
+          {/* Notification Bell for Landlords/Property Owners */}
+          {(user?.role === 'landlord' || user?.role === 'property_owner') && (
+            <TouchableOpacity 
+              style={styles.notificationButton}
+              onPress={() => navigation.navigate('Notifications')}
+            >
+              <MaterialIcons name="notifications" size={28} color="#fff" />
+              <NotificationBadge />
+            </TouchableOpacity>
+          )}
+          
           <View style={styles.avatarContainer}>
             <MaterialIcons name="account-circle" size={80} color="#4CAF50" />
           </View>
@@ -334,6 +340,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     borderBottomWidth: 1,
     borderBottomColor: '#eee',
+    position: 'relative',
+  },
+  notificationButton: {
+    position: 'absolute',
+    top: 35,
+    right: 20,
+    padding: 8,
+    borderRadius: 20,
+    backgroundColor: '#4CAF50',
+    zIndex: 10,
   },
   avatarContainer: {
     marginBottom: 15,
