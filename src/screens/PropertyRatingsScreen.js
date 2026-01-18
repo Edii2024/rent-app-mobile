@@ -26,6 +26,7 @@ const PropertyRatingsScreen = ({ route, navigation }) => {
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showRatingForm, setShowRatingForm] = useState(false);
+  const [error, setError] = useState(null);
 
   const isTenant = user?.role?.toLowerCase() === 'tenant';
 
@@ -33,11 +34,12 @@ const PropertyRatingsScreen = ({ route, navigation }) => {
     if (propertyId) {
       loadRatings();
     }
-  }, [propertyId]);
+  }, [propertyId, user]);
 
   const loadRatings = async () => {
     try {
       setLoading(true);
+      setError(null);
 
       // Load all ratings
       const ratingsResponse = await getPropertyRatings(propertyId);
@@ -45,17 +47,23 @@ const PropertyRatingsScreen = ({ route, navigation }) => {
         setRatings(ratingsResponse.data.ratings || []);
         setAverageRating(ratingsResponse.data.meta?.average_rating || 0);
         setTotalRatings(ratingsResponse.data.meta?.total_ratings || 0);
+      } else if (!ratingsResponse.success) {
+        console.warn('Failed to load ratings:', ratingsResponse.error);
       }
 
-      // Load user's rating if tenant
-      if (isTenant) {
+      // Load user's rating if tenant and authenticated
+      const currentUserIsTenant = user?.role?.toLowerCase() === 'tenant';
+      if (currentUserIsTenant && user) {
         const myRatingResponse = await getMyRating(propertyId);
-        if (myRatingResponse.success && myRatingResponse.data) {
-          setMyRating(myRatingResponse.data.rating);
+        if (myRatingResponse.success) {
+          // Handle both data structures: data.rating and data.data.rating
+          const rating = myRatingResponse.data?.rating || myRatingResponse.data?.data?.rating || null;
+          setMyRating(rating);
         }
       }
     } catch (error) {
       console.error('Load ratings error:', error);
+      setError('Failed to load ratings. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -68,6 +76,8 @@ const PropertyRatingsScreen = ({ route, navigation }) => {
   };
 
   const handleSubmitRating = async (rating, review) => {
+    console.log('handleSubmitRating called:', { rating, review, isTenant, user: user?.role });
+    
     if (!isTenant) {
       Alert.alert('Not Allowed', 'Only tenants can rate properties.');
       return;
@@ -76,6 +86,7 @@ const PropertyRatingsScreen = ({ route, navigation }) => {
     try {
       setSubmitting(true);
       const response = await submitRating(propertyId, rating, review);
+      console.log('Submit rating response:', response);
 
       if (response.success) {
         Alert.alert(
@@ -92,9 +103,11 @@ const PropertyRatingsScreen = ({ route, navigation }) => {
           ]
         );
       } else {
+        console.error('Submit rating failed:', response.error);
         Alert.alert('Error', response.error || 'Failed to submit rating');
       }
     } catch (error) {
+      console.error('Submit rating exception:', error);
       Alert.alert('Error', 'An unexpected error occurred');
     } finally {
       setSubmitting(false);
@@ -127,6 +140,17 @@ const PropertyRatingsScreen = ({ route, navigation }) => {
           </Text>
           <View style={styles.placeholder} />
         </View>
+
+        {/* Error Message */}
+        {error && (
+          <View style={styles.errorContainer}>
+            <Ionicons name="alert-circle" size={20} color="#f44336" />
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity onPress={loadRatings} style={styles.retryButton}>
+              <Text style={styles.retryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Tenant Rating Form */}
         {isTenant && (
@@ -265,6 +289,34 @@ const styles = StyleSheet.create({
     color: '#666',
     fontSize: 14,
     fontWeight: '600',
+  },
+  errorContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ffebee',
+    padding: 12,
+    marginHorizontal: 15,
+    marginTop: 10,
+    borderRadius: 8,
+    borderLeftWidth: 4,
+    borderLeftColor: '#f44336',
+  },
+  errorText: {
+    flex: 1,
+    color: '#c62828',
+    fontSize: 14,
+    marginLeft: 10,
+  },
+  retryButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: '#f44336',
+    borderRadius: 4,
+  },
+  retryText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: 'bold',
   },
 });
 

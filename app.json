@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Rent Management System",
-    "slug": "rent-management-app",
+    "name": "Suu-Link",
+    "slug": "suu-link",
     "version": "1.0.0",
     "orientation": "portrait",
-    "scheme": "rentapp",
-    "icon": "./assets/icon.png",
+    "scheme": "suu-link",
+    "icon": "./assets/favicon_io/android-chrome-512x512.png",
     "userInterfaceStyle": "light",
     "splash": {
       "image": "./assets/splash.png",
@@ -17,60 +17,144 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.rentmanagement.app"
-    ,
-      "icon": "./assets/icon.png",
+      "bundleIdentifier": "com.suu-link.app",
+      "icon": "./assets/favicon_io/apple-touch-icon.png",
       "infoPlist": {
         "CFBundleURLTypes": [
           {
-            "CFBundleURLName": "com.rentmanagement.app",
+            "CFBundleURLName": "com.suu-link.app",
             "CFBundleURLSchemes": [
-              "rentapp"
+              "suu-link"
+            ]
+          },
+          {
+            "CFBundleURLName": "com.suu-link.app",
+            "CFBundleURLSchemes": [
+              "suu-link"
             ]
           }
-        ]
-      ,
+        ],
         "LSApplicationQueriesSchemes": [
-          "rentapp"
+          "suu-link",
+          "suu-link"
         ]
+      },
+      "runtimeVersion": {
+        "policy": "appVersion"
       }
     },
     "android": {
-      "icon": "./assets/icon.png",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#4CAF50"
+        "foregroundImage": "./assets/favicon_io/android-chrome-512x512.png",
+        "backgroundColor": "#FFFFFF",
+        "monochromeImage": "./assets/favicon_io/android-chrome-512x512.png"
       },
+      "icon": "./assets/favicon_io/android-chrome-512x512.png",
       "permissions": [
-        "INTERNET",
         "android.permission.INTERNET",
-        "android.permission.QUERY_ALL_PACKAGES"
+        "android.permission.QUERY_ALL_PACKAGES",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.INTERNET",
+        "android.permission.QUERY_ALL_PACKAGES",
+        "android.permission.RECORD_AUDIO"
       ],
-      "package": "com.rentmanagement.app",
+      "package": "com.ediimanneh.suulink",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyAOVYRIgupAurZup5y1PRh8Ismb1A3lLao"
+        }
+      },
       "intentFilters": [
         {
           "action": "VIEW",
           "data": [
-            { "scheme": "rentapp" },
-            { "scheme": "https", "host": "example.com", "pathPrefix": "/" }
+            {
+              "scheme": "rentapp"
+            },
+            {
+              "scheme": "https",
+              "host": "example.com",
+              "pathPrefix": "/"
+            }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         },
         {
           "action": "VIEW",
           "data": [
-            { "scheme": "https", "host": "*.checkout.modempay.com", "pathPrefix": "/" }
+            {
+              "scheme": "https",
+              "host": "*.checkout.modempay.com",
+              "pathPrefix": "/"
+            }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         },
         {
           "action": "VIEW",
           "data": [
-            { "scheme": "rentapp", "host": "payment" }
+            {
+              "scheme": "rentapp",
+              "host": "payment"
+            }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "VIEW",
+          "data": [
+            {
+              "scheme": "rentapp"
+            },
+            {
+              "scheme": "https",
+              "host": "example.com",
+              "pathPrefix": "/"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "VIEW",
+          "data": [
+            {
+              "scheme": "https",
+              "host": "*.checkout.modempay.com",
+              "pathPrefix": "/"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "VIEW",
+          "data": [
+            {
+              "scheme": "rentapp",
+              "host": "payment"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         }
-      ]
+      ],
+      "runtimeVersion": "1.0.0"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -88,7 +172,16 @@
         {
           "icon": "./assets/notification-icon.png"
         }
-      ]
-    ]
+      ],
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d71034b1-c81c-4deb-8a03-1321de9ee1cb"
+      }
+    },
+    "updates": {
+      "url": "https://u.expo.dev/d71034b1-c81c-4deb-8a03-1321de9ee1cb"
+    }
   }
 }

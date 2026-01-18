@@ -160,16 +160,14 @@ const ProfileScreen = ({ navigation }) => {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Header */}
         <View style={styles.header}>
-          {/* Notification Bell for Landlords/Property Owners */}
-          {(user?.role === 'landlord' || user?.role === 'property_owner') && (
-            <TouchableOpacity 
-              style={styles.notificationButton}
-              onPress={() => navigation.navigate('Notifications')}
-            >
-              <MaterialIcons name="notifications" size={28} color="#fff" />
-              <NotificationBadge />
-            </TouchableOpacity>
-          )}
+          {/* Notification Bell for All Users (Tenants, Landlords, Property Owners) */}
+          <TouchableOpacity 
+            style={styles.notificationButton}
+            onPress={() => navigation.navigate('Notifications')}
+          >
+            <MaterialIcons name="notifications" size={28} color="#fff" />
+            <NotificationBadge />
+          </TouchableOpacity>
           
           <View style={styles.avatarContainer}>
             <MaterialIcons name="account-circle" size={80} color="#4CAF50" />

@@ -39,6 +39,7 @@ const PropertyDetailScreen = ({ route, navigation }) => {
   const [loading, setLoading] = useState(true);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [selectedPlan, setSelectedPlan] = useState(null);
+  const [error, setError] = useState(null);
   const favorites = useFavoritesStore((state) => state.favorites);
   const addFavorite = useFavoritesStore((state) => state.addFavorite);
   const removeFavorite = useFavoritesStore((state) => state.removeFavorite);
@@ -99,11 +100,35 @@ const PropertyDetailScreen = ({ route, navigation }) => {
     
     try {
       setLoading(true);
+      setError(null);
       const data = await propertyService.getProperty(id);
       setProperty(data);
     } catch (error) {
-      Alert.alert('Error', 'Failed to load property details');
-      console.error(error);
+      console.error('Property details error:', error);
+      
+      // Check for specific error types
+      const errorMsg = error.response?.data?.message || error.message;
+      const statusCode = error.response?.status;
+      
+      let title = 'Error';
+      let message = 'Failed to load property details';
+      
+      if (statusCode === 401) {
+        title = 'Not Logged In';
+        message = 'Please log in to view property details.';
+      } else if (statusCode === 402 || errorMsg?.includes('subscription')) {
+        title = 'Subscription Required';
+        message = 'You need an active subscription to view property details. Please subscribe to continue.';
+      } else if (errorMsg) {
+        message = errorMsg;
+      }
+      
+      setError({ title, message, statusCode });
+      
+      Alert.alert(title, message, [
+        { text: 'Go Back', onPress: () => navigation.goBack() },
+        ...(statusCode === 402 ? [{ text: 'Subscribe', onPress: () => navigate('Subscription') }] : [])
+      ]);
     } finally {
       setLoading(false);
     }
@@ -117,15 +142,19 @@ const PropertyDetailScreen = ({ route, navigation }) => {
     }
   };
 
+  // Get property data safely
+  const prop = property?.data ?? property ?? {};
+  const title = prop.title || 'Property';
+
   const handleContactLandlord = () => {
-    const phone = (property.landlord_info || prop.landlord_info)?.phone;
+    const phone = prop.landlord_info?.phone || property?.landlord_info?.phone;
     if (phone) {
       Linking.openURL(`tel:${phone}`);
     }
   };
 
   const handleWhatsApp = () => {
-    const phone = (property.landlord_info || prop.landlord_info)?.phone;
+    const phone = prop.landlord_info?.phone || property?.landlord_info?.phone;
     if (phone) {
       const message = `Hi, I'm interested in ${title}`;
       Linking.openURL(
@@ -140,14 +169,13 @@ const PropertyDetailScreen = ({ route, navigation }) => {
 
   const handlePayRent = () => {
     // Navigate to PayRentInput so user can enter amount and due date first.
-    const propData = property?.data ?? property ?? {};
-    const rentIdCandidate = propData.rent_id || propData.rent?.id || null;
+    const rentIdCandidate = prop.rent_id || prop.rent?.id || null;
 
     const params = {
       rentId: rentIdCandidate,
       propertyId: id,
-      amount: propData.monthly_rent || 0,
-      propertyName: propData.title || propData.address || '',
+      amount: prop.monthly_rent || 0,
+      propertyName: prop.title || prop.address || '',
       dueDate: '',
       period: '',
     };
@@ -193,17 +221,23 @@ const PropertyDetailScreen = ({ route, navigation }) => {
     );
   }
 
-  if (!property || (!property.data && typeof property !== 'object')) {
+  if (error || !property || (!property.data && typeof property !== 'object')) {
     return (
       <View style={styles.center}>
-        <Text>Property not found</Text>
+        <MaterialIcons name="error-outline" size={64} color="#999" />
+        <Text style={styles.errorText}>{error?.message || 'Property not found'}</Text>
+        <TouchableOpacity 
+          style={styles.retryButton}
+          onPress={() => navigation.goBack()}
+        >
+          <Text style={styles.retryButtonText}>Go Back</Text>
+        </TouchableOpacity>
       </View>
     );
   }
 
-  const prop = property?.data ?? property ?? {}; // support both raw and wrapped shapes
+  // prop and title already defined above
   const images = Array.isArray(prop.images) ? prop.images : [];
-  const title = prop.title || 'Property';
   
   // Check if the current user is the landlord/owner of this property
   const isOwnProperty = user && prop.landlord_id && user.id === prop.landlord_id;
@@ -302,9 +336,9 @@ const PropertyDetailScreen = ({ route, navigation }) => {
             <MaterialIcons name="location-on" size={20} color="#4CAF50" />
             <View style={styles.locationInfo}>
               <Text style={styles.locationZone}>
-                {prop.location_zone?.zone_name}
+                {prop.location_zone?.zone_name || prop.zone || 'Location'}
               </Text>
-              <Text style={styles.locationAddress}>{prop.address}</Text>
+              <Text style={styles.locationAddress}>{prop.address || 'Address not available'}</Text>
             </View>
           </View>
         </View>
@@ -970,6 +1004,25 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     marginLeft: 10,
+  },
+  errorText: {
+    fontSize: 16,
+    color: '#666',
+    marginTop: 16,
+    textAlign: 'center',
+    paddingHorizontal: 32,
+  },
+  retryButton: {
+    marginTop: 24,
+    backgroundColor: '#4CAF50',
+    paddingHorizontal: 32,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });
 

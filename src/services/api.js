@@ -9,12 +9,15 @@ const DEFAULT_LOCAL_URL = Platform.OS === 'android'
   ? 'http://10.40.1.136:8000/api'
   : 'http://localhost:8000/api';
 
-const HOST = process.env.EXPO_PUBLIC_HOST || 'localhost';
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || `http://10.40.1.136:8000/api` || DEFAULT_LOCAL_URL;
+const HOST = process.env.EXPO_PUBLIC_HOST || '10.40.1.136';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || `http://${HOST}:8000/api`;
 
 // Log the API base URL on startup
 console.log('🌐 API Base URL:', API_BASE_URL);
 console.log('📱 Platform:', Platform.OS);
+
+// Client authentication secret for API security
+const CLIENT_SECRET = process.env.EXPO_PUBLIC_CLIENT_SECRET || 'suu-link-mobile-client-v1';
 
 const defaultConfig = {
   baseURL: API_BASE_URL,
@@ -22,6 +25,10 @@ const defaultConfig = {
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',
+    // Bypass ngrok browser warning on free tier
+    'ngrok-skip-browser-warning': 'true',
+    // Client authentication header for non-authenticated requests
+    'X-Client-Auth': CLIENT_SECRET,
   },
 };
 
@@ -82,7 +89,9 @@ api.interceptors.response.use(
         // ignore
       }
     } else {
-      error.message = 'Network error. Please check your internet connection.';
+      // Network error - no response from server
+      error.message = 'Cannot connect to server. Please check your internet connection.';
+      error.userMessage = 'Cannot connect to server. Please check your internet connection.';
       return Promise.reject(error);
     }
 

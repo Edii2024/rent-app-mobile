@@ -1,9 +1,7 @@
 import { Platform } from 'react-native';
 
-// API Configuration
-export const API_URL = Platform.OS === 'android' 
-  ? 'http://10.40.1.47:8000' 
-  : 'http://localhost:8000';
+// API Configuration - Using ngrok for public testing
+export const API_URL = 'https://atmhf.com';
 
 // Development mode flags
 export const DEV_MODE = __DEV__;

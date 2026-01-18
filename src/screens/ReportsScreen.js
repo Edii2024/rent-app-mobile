@@ -14,7 +14,7 @@ import { reportingService } from '../services';
 import { useAuthStore } from '../store';
 
 const ReportsScreen = ({ navigation }) => {
-  const [reportType, setReportType] = useState('landlord'); // Default to landlord
+  const [reportType, setReportType] = useState('market'); // Default to market (available for all users)
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
   const [dateRange, setDateRange] = useState('month');
@@ -76,8 +76,14 @@ const ReportsScreen = ({ navigation }) => {
       let response;
       if (reportType === 'market') {
         response = await reportingService.getMarketReport(params);
-      } else if (reportType === 'landlord') {
+      } else if (reportType === 'landlord' && user?.role === 'landlord') {
+        // Only fetch landlord report if user is actually a landlord
         response = await reportingService.getLandlordReport(params);
+      } else if (reportType === 'landlord' && user?.role !== 'landlord') {
+        // Tenant trying to access landlord report - switch to market report
+        console.warn('Tenant cannot access landlord reports, switching to market report');
+        setReportType('market');
+        return;
       }
       
       console.log('Report loaded:', response);
@@ -439,22 +445,25 @@ const ReportsScreen = ({ navigation }) => {
       {/* Report Type Selector */}
       <View style={styles.selectorContainer}>
         <View style={styles.buttonGroup}>
-          <TouchableOpacity
-            style={[
-              styles.reportButton,
-              reportType === 'landlord' && styles.reportButtonActive,
-            ]}
-            onPress={() => setReportType('landlord')}
-          >
-            <Text
+          {/* Only show "My Properties" option for landlords */}
+          {user?.role === 'landlord' && (
+            <TouchableOpacity
               style={[
-                styles.reportButtonText,
-                reportType === 'landlord' && styles.reportButtonTextActive,
+                styles.reportButton,
+                reportType === 'landlord' && styles.reportButtonActive,
               ]}
+              onPress={() => setReportType('landlord')}
             >
-              My Properties
-            </Text>
-          </TouchableOpacity>
+              <Text
+                style={[
+                  styles.reportButtonText,
+                  reportType === 'landlord' && styles.reportButtonTextActive,
+                ]}
+              >
+                My Properties
+              </Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             style={[
               styles.reportButton,

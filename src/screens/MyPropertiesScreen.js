@@ -16,6 +16,9 @@ import { useAuthStore } from '../store';
 import PropertyCard from '../components/PropertyCard';
 import ErrorMessage from '../components/ErrorMessage';
 import { navigateToPropertyDetail, navigate, isReadyRef } from '../navigation/NavigationService';
+import api from '../services/api';
+import PropertyLimitProgress from '../components/PropertyLimitProgress';
+import UpgradePromptModal from '../components/UpgradePromptModal';
 
 const MyPropertiesScreen = ({ navigation }) => {
   const { user } = useAuthStore();
@@ -24,17 +27,32 @@ const MyPropertiesScreen = ({ navigation }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  
+  // Property limit states
+  const [propertyLimits, setPropertyLimits] = useState(null);
+  const [loadingLimits, setLoadingLimits] = useState(true);
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   const fetchData = async () => {
     if (!user?.role) return;
     try {
       setError(null);
-      const data = await propertyPostingService.getUserProperties();
-      const items = data?.data || data?.properties || data || [];
+      
+      // Fetch both properties and limits in parallel
+      const [propertiesResponse, limitsResponse] = await Promise.all([
+        propertyPostingService.getUserProperties(),
+        api.get('/properties/plan-limits').catch(() => null),
+      ]);
+      
+      const items = propertiesResponse?.data || propertiesResponse?.properties || propertiesResponse || [];
       setProperties(Array.isArray(items) ? items : []);
+      
+      if (limitsResponse?.data?.success) {
+        setPropertyLimits(limitsResponse.data);
+      }
     } catch (err) {
       // Check if error is due to subscription requirement
-          if (err.response?.status === 401 || err.response?.data?.requires_auth) {
+      if (err.response?.status === 401 || err.response?.data?.requires_auth) {
         setError('subscription_required');
       } else {
         setError('Failed to load your listings');
@@ -43,6 +61,7 @@ const MyPropertiesScreen = ({ navigation }) => {
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setLoadingLimits(false);
     }
   };
 
@@ -124,6 +143,9 @@ const MyPropertiesScreen = ({ navigation }) => {
               setDeletingId(property.id);
               await propertyPostingService.deleteProperty(property.id);
               setProperties((prev) => prev.filter((p) => p.id !== property.id));
+              
+              // Refresh limits after deletion
+              fetchData();
             } catch (err) {
               Alert.alert('Error', 'Failed to delete property');
             } finally {
@@ -133,6 +155,15 @@ const MyPropertiesScreen = ({ navigation }) => {
         },
       ]
     );
+  };
+
+  const handleAddProperty = () => {
+    // Check if user can post before navigating
+    if (propertyLimits && !propertyLimits.can_post) {
+      setShowUpgradeModal(true);
+      return;
+    }
+    navigation.navigate('AddProperty');
   };
 
   if (!user?.role || user.role !== 'landlord') {
@@ -191,16 +222,41 @@ const MyPropertiesScreen = ({ navigation }) => {
 
   return (
     <View style={styles.container}>
+      {/* Property Limit Progress at the top (landlords only) */}
+      {!loadingLimits && propertyLimits && user?.role === 'landlord' && (
+        <PropertyLimitProgress
+          current={propertyLimits.current_listings || 0}
+          max={propertyLimits.max_listings || 0}
+          planName={propertyLimits.plan_name || 'No Plan'}
+          userType={user?.role || 'landlord'}
+          onRefresh={fetchData}
+        />
+      )}
+
+      {/* Upgrade Modal */}
+      <UpgradePromptModal
+        visible={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+        currentPlan={{ name: propertyLimits?.plan_name || 'Basic Plan' }}
+        currentCount={propertyLimits?.current_listings || 0}
+        maxAllowed={propertyLimits?.max_listings || 0}
+      />
+
       <View style={styles.headerRow}>
         <View>
           <Text style={styles.title}>My Properties</Text>
           <Text style={styles.subtitle}>Manage and track your listed properties.</Text>
         </View>
         <TouchableOpacity
-          style={styles.addButton}
-          onPress={() => navigation.navigate('AddProperty')}
+          style={[
+            styles.addButton,
+            propertyLimits && !propertyLimits.can_post && styles.addButtonDisabled
+          ]}
+          onPress={handleAddProperty}
         >
-          <Text style={styles.addButtonText}>Add</Text>
+          <Text style={styles.addButtonText}>
+            {propertyLimits && !propertyLimits.can_post ? 'Limit' : 'Add'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -275,6 +331,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
+  },
+  addButtonDisabled: {
+    backgroundColor: '#ccc',
+    opacity: 0.7,
   },
   addButtonText: {
     color: '#fff',

@@ -381,7 +381,9 @@ const PlanSelectionScreen = ({ navigation }) => {
                         style={styles.featureIcon}
                       />
                       <Text style={styles.featureText}>
-                        {plan.max_listings || plan.max_properties || 0} property listings
+                        {(plan.max_listings || plan.max_properties) === -1 
+                          ? 'Unlimited' 
+                          : (plan.max_listings || plan.max_properties || 0)} property listings
                       </Text>
                     </View>
                     <View style={styles.feature}>

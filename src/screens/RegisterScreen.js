@@ -42,13 +42,45 @@ const RegisterScreen = ({ navigation }) => {
         return;
       }
 
+      // Name validation (only letters and spaces)
+      const nameRegex = /^[a-zA-Z\s]+$/;
+      if (!nameRegex.test(fullName)) {
+        setError('Name should only contain letters and spaces');
+        return;
+      }
+
+      // Email validation
+      const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+      if (!emailRegex.test(email)) {
+        setError('Please enter a valid email address');
+        return;
+      }
+
+      // Phone validation (only numbers, +, -, spaces, parentheses)
+      const phoneRegex = /^[0-9+\-\s()]+$/;
+      if (!phoneRegex.test(phone)) {
+        setError('Phone number contains invalid characters');
+        return;
+      }
+
       if (password !== confirmPassword) {
         setError('Passwords do not match');
         return;
       }
 
+      // Enhanced password validation
       if (password.length < 8) {
         setError('Password must be at least 8 characters');
+        return;
+      }
+
+      // Check for lowercase, uppercase, and digit
+      const hasLowercase = /[a-z]/.test(password);
+      const hasUppercase = /[A-Z]/.test(password);
+      const hasDigit = /\d/.test(password);
+
+      if (!hasLowercase || !hasUppercase || !hasDigit) {
+        setError('Password must contain at least one lowercase letter, one uppercase letter, and one digit');
         return;
       }
 
@@ -57,21 +89,14 @@ const RegisterScreen = ({ navigation }) => {
         return;
       }
 
-      // Email validation
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(email)) {
-        setError('Please enter a valid email address');
-        return;
-      }
-
       setLoading(true);
 
       // Backend expects `name` and `role` fields
       const userData = {
-        name: fullName,
+        name: fullName.trim(),
         role,
-        email,
-        phone,
+        email: email.toLowerCase().trim(),
+        phone: phone.trim(),
         password,
         password_confirmation: confirmPassword,
       };

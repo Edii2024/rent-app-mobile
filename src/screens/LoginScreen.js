@@ -10,6 +10,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
@@ -24,7 +25,7 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [rememberMe, setRememberMe] = useState(false); // DEV: Always require re-auth
+  const [rememberMe, setRememberMe] = useState(false);
 
   const setUser = useAuthStore((state) => state.setUser);
   const setToken = useAuthStore((state) => state.setToken);
@@ -85,12 +86,11 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
           ? { email: emailOrPhone, password }
           : { phone: emailOrPhone, password };
 
-      const response = await authService.login(credentials, false); // DEV: Always require re-auth
+      const response = await authService.login(credentials, rememberMe);
 
-      // Store token in memory only (not persisted)
+      // Store token (persist if remember me is checked)
       if (response.token) {
-        await setToken(response.token, false); // Never persist
-        console.log('🔓 DEV MODE: Token stored in memory only (not persisted)');
+        await setToken(response.token, rememberMe);
       }
 
       // Store user data
@@ -146,8 +146,11 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
       >
         {/* Header */}
         <View style={styles.header}>
-          <MaterialIcons name="home" size={48} color="#4CAF50" />
-          <Text style={styles.title}>Rent Management</Text>
+          <Image 
+            source={require('../../assets/favicon_io/android-chrome-192x192.png')} 
+            style={styles.logoIcon}
+          />
+          <Text style={styles.title}>Suu-Link</Text>
           <Text style={styles.subtitle}>Sign In to Your Account</Text>
         </View>
 
@@ -296,27 +299,19 @@ const LoginScreen = ({ navigation, onLoginSuccess }) => {
           )}
         </TouchableOpacity>
 
-        {/* Remember Me - Disabled for development */}
-        {false && (
-          <TouchableOpacity
-            style={styles.rememberRow}
-            onPress={() => setRememberMe((prev) => !prev)}
-            disabled={loading}
-          >
-            <MaterialIcons
-              name={rememberMe ? 'check-box' : 'check-box-outline-blank'}
-              size={20}
-              color={rememberMe ? '#4CAF50' : '#999'}
-            />
-            <Text style={styles.rememberText}>Remember me on this device</Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Dev Notice */}
-        <View style={styles.devNotice}>
-          <MaterialIcons name="info" size={16} color="#FF9800" />
-          <Text style={styles.devNoticeText}>DEV MODE: Auth required on every login</Text>
-        </View>
+        {/* Remember Me */}
+        <TouchableOpacity
+          style={styles.rememberRow}
+          onPress={() => setRememberMe((prev) => !prev)}
+          disabled={loading}
+        >
+          <MaterialIcons
+            name={rememberMe ? 'check-box' : 'check-box-outline-blank'}
+            size={20}
+            color={rememberMe ? '#4CAF50' : '#999'}
+          />
+          <Text style={styles.rememberText}>Remember me on this device</Text>
+        </TouchableOpacity>
 
         {/* Sign Up Link */}
         <View style={styles.signUpContainer}>
@@ -347,6 +342,12 @@ const styles = StyleSheet.create({
   header: {
     alignItems: 'center',
     marginBottom: 40,
+  },
+  logoIcon: {
+    width: 48,
+    height: 48,
+    resizeMode: 'contain',
+    borderRadius: 24,
   },
   title: {
     fontSize: 28,

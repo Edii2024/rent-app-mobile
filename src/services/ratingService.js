@@ -1,31 +1,4 @@
-import axios from 'axios';
-import * as SecureStore from 'expo-secure-store';
-import { API_URL } from '../config';
-
-const api = axios.create({
-  baseURL: `${API_URL}/api`,
-  timeout: 15000,
-  headers: {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-  },
-});
-
-// Add auth token to requests
-api.interceptors.request.use(
-  async (config) => {
-    try {
-      const token = await SecureStore.getItemAsync('auth_token');
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-    } catch (error) {
-      console.error('Error getting auth token:', error);
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+import api from './api';
 
 /**
  * Submit or update a rating for a property
@@ -36,10 +9,12 @@ api.interceptors.request.use(
  */
 export const submitRating = async (propertyId, rating, review = null) => {
   try {
+    console.log('Submitting rating:', { propertyId, rating, review });
     const response = await api.post(`/properties/${propertyId}/ratings`, {
       rating,
       review,
     });
+    console.log('Rating submission response:', response.data);
     return {
       success: true,
       data: response.data,
@@ -86,7 +61,9 @@ export const getPropertyRatings = async (propertyId, page = 1, perPage = 10) => 
  */
 export const getMyRating = async (propertyId) => {
   try {
+    console.log('Fetching user rating for property:', propertyId);
     const response = await api.get(`/properties/${propertyId}/ratings/my-rating`);
+    console.log('My rating response:', response.data);
     return {
       success: true,
       data: response.data,
@@ -94,6 +71,7 @@ export const getMyRating = async (propertyId) => {
   } catch (error) {
     // 404 means user hasn't rated yet - this is not an error
     if (error.response?.status === 404) {
+      console.log('No existing rating found (404)');
       return {
         success: true,
         data: null,
