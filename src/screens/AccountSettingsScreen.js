@@ -9,11 +9,12 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
 import { authService } from '../services';
 import { useAuthStore } from '../store';
 import { parseApiError } from '../utils/errorHandler';
 
-const AccountSettingsScreen = () => {
+const AccountSettingsScreen = ({ navigation }) => {
   const { user, setUser } = useAuthStore();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -34,7 +35,35 @@ const AccountSettingsScreen = () => {
   const handleSaveProfile = async () => {
     try {
       setSavingProfile(true);
-      const updated = await authService.updateProfile({ name, email, phone });
+      // Normalize phone: remove non-digit characters
+      let normalizedPhone = phone ? String(phone).trim() : '';
+      const digits = normalizedPhone.replace(/\D/g, '');
+
+      if (digits.length === 0) {
+        // allow empty phone but warn when saving if empty
+        normalizedPhone = '';
+      } else if (digits.length >= 7 && digits.length <= 15) {
+        // Heuristic: if local Gambian number (8 digits) and no country code, prefix +220
+        if (!normalizedPhone.startsWith('+')) {
+          if (digits.length === 8) {
+            normalizedPhone = '+220' + digits;
+          } else if (digits.startsWith('220')) {
+            normalizedPhone = '+' + digits;
+          } else if (normalizedPhone.startsWith('0')) {
+            // drop leading 0 and prefix +220
+            normalizedPhone = '+220' + digits.replace(/^0+/, '');
+          } else {
+            // default: prefix + if missing country code
+            normalizedPhone = '+' + digits;
+          }
+        }
+      } else {
+        Alert.alert('Invalid phone', 'Please enter a valid phone number (7-15 digits).');
+        setSavingProfile(false);
+        return;
+      }
+
+      const updated = await authService.updateProfile({ name, email, phone: normalizedPhone });
       if (updated?.user) {
         setUser(updated.user);
       }
@@ -74,8 +103,15 @@ const AccountSettingsScreen = () => {
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.title}>Account Settings</Text>
+    <View style={{ flex: 1 }}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+          <MaterialIcons name="arrow-back" size={24} color="#333" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Account Settings</Text>
+        <View style={{ width: 24 }} />
+      </View>
+      <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.subtitle}>Update your profile details and password.</Text>
 
       <View style={styles.card}>
@@ -107,6 +143,7 @@ const AccountSettingsScreen = () => {
           onChangeText={setPhone}
           placeholder="Phone number"
           keyboardType="phone-pad"
+          autoCapitalize="none"
         />
 
         <TouchableOpacity
@@ -164,11 +201,30 @@ const AccountSettingsScreen = () => {
           )}
         </TouchableOpacity>
       </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+  },
+  backButton: {
+    padding: 8,
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#333',
+  },
   container: {
     flexGrow: 1,
     padding: 16,

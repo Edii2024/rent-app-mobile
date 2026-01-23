@@ -10,23 +10,64 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
-import { authService, subscriptionService } from '../services';
+import { authService, subscriptionService, notificationService } from '../services';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 import { parseApiError } from '../utils/errorHandler';
 
-const LoginScreen = ({ navigation }) => {
+const LoginScreen = ({ navigation, onLoginSuccess }) => {
   const [loginType, setLoginType] = useState('email'); // 'email' or 'phone'
   const [emailOrPhone, setEmailOrPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
 
   const setUser = useAuthStore((state) => state.setUser);
   const setToken = useAuthStore((state) => state.setToken);
+
+  const ensureNavigate = (name, params) => {
+    try {
+      // First try using the navigation prop if available
+      if (navigation && typeof navigation.navigate === 'function') {
+        navigation.navigate(name, params);
+        return;
+      }
+      
+      // Fallback to NavigationService
+      if (isReadyRef.current) {
+        const result = navigate(name, params);
+        if (result) return; // Success
+      }
+
+      // If still not ready, retry with intervals
+      let attempts = 0;
+      const maxAttempts = 12;
+      const interval = setInterval(() => {
+        attempts += 1;
+        if (navigation && typeof navigation.navigate === 'function') {
+          clearInterval(interval);
+          navigation.navigate(name, params);
+        } else if (isReadyRef.current) {
+          const result = navigate(name, params);
+          if (result) {
+            clearInterval(interval);
+          }
+        }
+        
+        if (attempts >= maxAttempts) {
+          clearInterval(interval);
+          console.warn('Navigation timeout - could not navigate to:', name);
+        }
+      }, 250);
+    } catch (e) {
+      console.warn('ensureNavigate failed', e?.message || e);
+    }
+  };
 
   const handleLogin = async () => {
     try {
@@ -47,7 +88,7 @@ const LoginScreen = ({ navigation }) => {
 
       const response = await authService.login(credentials, rememberMe);
 
-      // Store token (await to ensure it's saved to SecureStore)
+      // Store token (persist if remember me is checked)
       if (response.token) {
         await setToken(response.token, rememberMe);
       }
@@ -55,10 +96,35 @@ const LoginScreen = ({ navigation }) => {
       // Store user data
       if (response.user) {
         setUser(response.user);
+        console.debug('LoginScreen: setUser called', response.user?.id ? `id=${response.user.id}` : response.user);
       }
 
-      // Don't navigate - the RootNavigator will automatically switch to Main
-      // when it detects the token and user in the store
+      // Prefetch notifications in background for faster loading
+      notificationService.prefetchNotifications().catch(() => {});
+
+      // After login, first navigate to Home immediately, then check subscription
+
+      // Navigate to Home first (login -> Home)
+      ensureNavigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+
+      // Then check subscription status and redirect to PlanSelection if unsubscribed
+      try {
+        const status = await subscriptionService.checkStatus();
+        const hasActive = status?.has_active_subscription || (response?.user?.subscription && response.user.subscription.status === 'active');
+        // Notify parent of login success with accurate subscription status
+        if (typeof onLoginSuccess === 'function') {
+          try { onLoginSuccess(response.token, !!hasActive); } catch (e) { /* ignore */ }
+        }
+        if (!hasActive) {
+          ensureNavigate('PlanSelection');
+        }
+      } catch (e) {
+        if (typeof onLoginSuccess === 'function') {
+          try { onLoginSuccess(response.token, false); } catch (er) { /* ignore */ }
+        }
+        // If check fails, conservatively send user to PlanSelection
+          ensureNavigate('PlanSelection');
+      }
 
     } catch (err) {
       const errorMessage = parseApiError(err);
@@ -80,8 +146,11 @@ const LoginScreen = ({ navigation }) => {
       >
         {/* Header */}
         <View style={styles.header}>
-          <MaterialIcons name="home" size={48} color="#4CAF50" />
-          <Text style={styles.title}>Rent Management</Text>
+          <Image 
+            source={require('../../assets/favicon_io/android-chrome-192x192.png')} 
+            style={styles.logoIcon}
+          />
+          <Text style={styles.title}>Suu-Link</Text>
           <Text style={styles.subtitle}>Sign In to Your Account</Text>
         </View>
 
@@ -168,6 +237,7 @@ const LoginScreen = ({ navigation }) => {
               value={emailOrPhone}
               onChangeText={setEmailOrPhone}
               keyboardType={loginType === 'email' ? 'email-address' : 'phone-pad'}
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -190,6 +260,7 @@ const LoginScreen = ({ navigation }) => {
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -246,7 +317,7 @@ const LoginScreen = ({ navigation }) => {
         <View style={styles.signUpContainer}>
           <Text style={styles.signUpText}>Don't have an account? </Text>
           <TouchableOpacity
-            onPress={() => navigation.navigate('Register')}
+            onPress={() => ensureNavigate('Register')}
             disabled={loading}
           >
             <Text style={styles.signUpLink}>Sign Up</Text>
@@ -271,6 +342,12 @@ const styles = StyleSheet.create({
   header: {
     alignItems: 'center',
     marginBottom: 40,
+  },
+  logoIcon: {
+    width: 48,
+    height: 48,
+    resizeMode: 'contain',
+    borderRadius: 24,
   },
   title: {
     fontSize: 28,
@@ -386,6 +463,22 @@ const styles = StyleSheet.create({
     color: '#555',
     fontSize: 13,
     fontWeight: '500',
+  },
+  devNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 16,
+    padding: 10,
+    backgroundColor: '#FFF3E0',
+    borderRadius: 6,
+    borderLeftWidth: 3,
+    borderLeftColor: '#FF9800',
+  },
+  devNoticeText: {
+    color: '#E65100',
+    fontSize: 12,
+    fontWeight: '600',
   },
   loginButtonText: {
     color: 'white',

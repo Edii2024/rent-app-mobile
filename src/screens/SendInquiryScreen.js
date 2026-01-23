@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   StyleSheet,
@@ -14,7 +14,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { propertyService } from '../services';
 
 const SendInquiryScreen = ({ route, navigation }) => {
-  const { propertyId } = route.params;
+  const propertyId = route.params?.propertyId;
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -22,6 +22,17 @@ const SendInquiryScreen = ({ route, navigation }) => {
     message: '',
   });
   const [loading, setLoading] = useState(false);
+
+  // Validate that propertyId exists
+  useEffect(() => {
+    if (!propertyId) {
+      Alert.alert(
+        'Error',
+        'Property not found. Please try again.',
+        [{ text: 'OK', onPress: () => navigation.goBack() }]
+      );
+    }
+  }, [propertyId, navigation]);
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => ({
@@ -130,6 +141,7 @@ const SendInquiryScreen = ({ route, navigation }) => {
                 value={formData.email}
                 onChangeText={(text) => handleInputChange('email', text)}
                 keyboardType="email-address"
+                autoCapitalize="none"
                 editable={!loading}
               />
             </View>
@@ -146,6 +158,7 @@ const SendInquiryScreen = ({ route, navigation }) => {
                 value={formData.phone}
                 onChangeText={(text) => handleInputChange('phone', text)}
                 keyboardType="phone-pad"
+                autoCapitalize="none"
                 editable={!loading}
               />
             </View>

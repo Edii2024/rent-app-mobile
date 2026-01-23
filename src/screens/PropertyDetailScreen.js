@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -12,10 +12,14 @@ import {
   Share,
   Alert,
   Platform,
+  Animated,
+  Dimensions,
 } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { MaterialIcons } from '@expo/vector-icons';
 import { propertyService, paymentService } from '../services';
-import { useFavoritesStore } from '../store';
+import { useFavoritesStore, useAuthStore } from '../store';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 
 // Conditionally import MapView only for native platforms
 let MapView, Marker;
@@ -30,29 +34,101 @@ if (Platform.OS !== 'web') {
 }
 
 const PropertyDetailScreen = ({ route, navigation }) => {
-  const { id } = route.params;
+  const { id } = route.params || {};
   const [property, setProperty] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [selectedPlan, setSelectedPlan] = useState(null);
+  const [error, setError] = useState(null);
   const favorites = useFavoritesStore((state) => state.favorites);
   const addFavorite = useFavoritesStore((state) => state.addFavorite);
   const removeFavorite = useFavoritesStore((state) => state.removeFavorite);
+  const { user } = useAuthStore();
+  const imageScrollRef = useRef(null);
 
   const isFavorite = favorites.includes(id);
 
+  // Animated floating bar state (hooks must run unconditionally)
+  const translateY = useRef(new Animated.Value(0)).current; // 0 = visible, positive = hidden
+  const lastScrollY = useRef(0);
+
+  // Image carousel refs - must be declared before any returns
+  const onImageViewableItemsChanged = useRef(({ viewableItems }) => {
+    if (viewableItems.length > 0) {
+      setActiveImageIndex(viewableItems[0].index || 0);
+    }
+  }).current;
+
+  const viewabilityConfig = useRef({
+    itemVisiblePercentThreshold: 50,
+  }).current;
+
+  const handleShowBar = () => {
+    Animated.timing(translateY, { toValue: 0, duration: 220, useNativeDriver: true }).start();
+  };
+
+  const handleHideBar = () => {
+    Animated.timing(translateY, { toValue: 120, duration: 220, useNativeDriver: true }).start();
+  };
+
+  const onScroll = (e) => {
+    const y = e.nativeEvent.contentOffset.y;
+    const delta = y - lastScrollY.current;
+    // scroll down -> hide, scroll up -> show
+    if (delta > 6) {
+      handleHideBar();
+    } else if (delta < -6) {
+      handleShowBar();
+    }
+    lastScrollY.current = y;
+  };
+
   useEffect(() => {
+    if (!id) {
+      Alert.alert(
+        'Error',
+        'Property not found. Please try again.',
+        [{ text: 'OK', onPress: () => navigation.goBack() }]
+      );
+      return;
+    }
     loadPropertyDetails();
   }, [id]);
 
   const loadPropertyDetails = async () => {
+    if (!id) return;
+    
     try {
       setLoading(true);
+      setError(null);
       const data = await propertyService.getProperty(id);
       setProperty(data);
     } catch (error) {
-      Alert.alert('Error', 'Failed to load property details');
-      console.error(error);
+      console.error('Property details error:', error);
+      
+      // Check for specific error types
+      const errorMsg = error.response?.data?.message || error.message;
+      const statusCode = error.response?.status;
+      
+      let title = 'Error';
+      let message = 'Failed to load property details';
+      
+      if (statusCode === 401) {
+        title = 'Not Logged In';
+        message = 'Please log in to view property details.';
+      } else if (statusCode === 402 || errorMsg?.includes('subscription')) {
+        title = 'Subscription Required';
+        message = 'You need an active subscription to view property details. Please subscribe to continue.';
+      } else if (errorMsg) {
+        message = errorMsg;
+      }
+      
+      setError({ title, message, statusCode });
+      
+      Alert.alert(title, message, [
+        { text: 'Go Back', onPress: () => navigation.goBack() },
+        ...(statusCode === 402 ? [{ text: 'Subscribe', onPress: () => navigate('Subscription') }] : [])
+      ]);
     } finally {
       setLoading(false);
     }
@@ -66,15 +142,19 @@ const PropertyDetailScreen = ({ route, navigation }) => {
     }
   };
 
+  // Get property data safely
+  const prop = property?.data ?? property ?? {};
+  const title = prop.title || 'Property';
+
   const handleContactLandlord = () => {
-    const phone = (property.landlord_info || prop.landlord_info)?.phone;
+    const phone = prop.landlord_info?.phone || property?.landlord_info?.phone;
     if (phone) {
       Linking.openURL(`tel:${phone}`);
     }
   };
 
   const handleWhatsApp = () => {
-    const phone = (property.landlord_info || prop.landlord_info)?.phone;
+    const phone = prop.landlord_info?.phone || property?.landlord_info?.phone;
     if (phone) {
       const message = `Hi, I'm interested in ${title}`;
       Linking.openURL(
@@ -88,7 +168,37 @@ const PropertyDetailScreen = ({ route, navigation }) => {
   };
 
   const handlePayRent = () => {
-    navigation.navigate('PaymentOptions', { propertyId: id });
+    // Navigate to PayRentInput so user can enter amount and due date first.
+    const rentIdCandidate = prop.rent_id || prop.rent?.id || null;
+
+    const params = {
+      rentId: rentIdCandidate,
+      propertyId: id,
+      amount: prop.monthly_rent || 0,
+      propertyName: prop.title || prop.address || '',
+      dueDate: '',
+      period: '',
+    };
+
+    try {
+      // Preferred: navigate via parent to target Main->Home stack
+      navigation.getParent?.()?.navigate?.('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+      return;
+    } catch (e) {}
+
+    try {
+      navigation.navigate('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+      return;
+    } catch (e) {}
+
+    try {
+      if (isReadyRef.current) {
+        navigate('Main', { screen: 'Home', params: { screen: 'PayRentInput', params } });
+        return;
+      }
+    } catch (e) {}
+
+    Alert.alert('Navigation error', 'Unable to open payment input screen.');
   };
 
   const handleShare = async () => {
@@ -111,27 +221,53 @@ const PropertyDetailScreen = ({ route, navigation }) => {
     );
   }
 
-  if (!property || (!property.data && typeof property !== 'object')) {
+  if (error || !property || (!property.data && typeof property !== 'object')) {
     return (
       <View style={styles.center}>
-        <Text>Property not found</Text>
+        <MaterialIcons name="error-outline" size={64} color="#999" />
+        <Text style={styles.errorText}>{error?.message || 'Property not found'}</Text>
+        <TouchableOpacity 
+          style={styles.retryButton}
+          onPress={() => navigation.goBack()}
+        >
+          <Text style={styles.retryButtonText}>Go Back</Text>
+        </TouchableOpacity>
       </View>
     );
   }
 
-  const prop = property?.data ?? property ?? {}; // support both raw and wrapped shapes
+  // prop and title already defined above
   const images = Array.isArray(prop.images) ? prop.images : [];
-  const title = prop.title || 'Property';
+  
+  // Check if the current user is the landlord/owner of this property
+  const isOwnProperty = user && prop.landlord_id && user.id === prop.landlord_id;
+
+  const renderImageItem = ({ item }) => (
+    <Image
+      source={{ uri: item }}
+      style={styles.mainImage}
+      resizeMode="cover"
+    />
+  );
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+    <View style={styles.containerOuter}>
+      <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false} onScroll={onScroll} scrollEventThrottle={16}>
       {/* Image Carousel */}
       <View style={styles.imageContainer}>
         {images.length > 0 ? (
           <>
-            <Image
-              source={{ uri: images[activeImageIndex] }}
-              style={styles.mainImage}
+            <FlatList
+              ref={imageScrollRef}
+              data={images}
+              renderItem={renderImageItem}
+              keyExtractor={(item, index) => index.toString()}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onViewableItemsChanged={onImageViewableItemsChanged}
+              viewabilityConfig={viewabilityConfig}
+              style={styles.imageScroll}
             />
             {images.length > 1 && (
               <View style={styles.imageIndicators}>
@@ -200,9 +336,9 @@ const PropertyDetailScreen = ({ route, navigation }) => {
             <MaterialIcons name="location-on" size={20} color="#4CAF50" />
             <View style={styles.locationInfo}>
               <Text style={styles.locationZone}>
-                {prop.location_zone?.zone_name}
+                {prop.location_zone?.zone_name || prop.zone || 'Location'}
               </Text>
-              <Text style={styles.locationAddress}>{prop.address}</Text>
+              <Text style={styles.locationAddress}>{prop.address || 'Address not available'}</Text>
             </View>
           </View>
         </View>
@@ -303,9 +439,13 @@ const PropertyDetailScreen = ({ route, navigation }) => {
                 <Text style={styles.mapText}>Map view not available on web</Text>
                 <TouchableOpacity
                   style={styles.openMapButton}
-                  onPress={() => {
+                  onPress={async () => {
                     const url = `https://www.google.com/maps?q=${prop.latitude},${prop.longitude}`;
-                    Linking.openURL(url);
+                    try {
+                      await WebBrowser.openBrowserAsync(url);
+                    } catch (e) {
+                      Alert.alert('Error', 'Failed to open maps');
+                    }
                   }}
                 >
                   <Text style={styles.openMapText}>Open in Google Maps</Text>
@@ -347,6 +487,28 @@ const PropertyDetailScreen = ({ route, navigation }) => {
             </View>
           </View>
         </View>
+
+        {/* Ratings & Reviews */}
+        <View style={styles.section}>
+          <TouchableOpacity
+            style={styles.ratingsButton}
+            onPress={() =>
+              navigation.navigate('PropertyRatings', {
+                propertyId: id,
+                propertyTitle: title,
+              })
+            }
+          >
+            <View style={styles.ratingsButtonLeft}>
+              <MaterialIcons name="star" size={24} color="#FFD700" />
+              <View style={styles.ratingsButtonText}>
+                <Text style={styles.ratingsTitle}>Ratings & Reviews</Text>
+                <Text style={styles.ratingsSubtitle}>See what tenants say</Text>
+              </View>
+            </View>
+            <MaterialIcons name="chevron-right" size={24} color="#999" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Action Buttons */}
@@ -373,8 +535,46 @@ const PropertyDetailScreen = ({ route, navigation }) => {
         >
           <Text style={styles.primaryButtonText}>Send Inquiry</Text>
         </TouchableOpacity>
+        
+        {/* Make Payment moved to floating sticky bottom bar */}
       </View>
-    </ScrollView>
+      </ScrollView>
+
+      {/* Floating sticky bottom payment bar - Only show if not landlord's own property */}
+      {((property?.data ?? property)?.monthly_rent) && !isOwnProperty ? (
+        <Animated.View
+          style={[
+            styles.floatingBar,
+            { transform: [{ translateY }] },
+          ]}
+          pointerEvents="box-none"
+        >
+          <TouchableOpacity
+            style={styles.floatingLeft}
+            onPress={handleSendInquiry}
+          >
+            <MaterialIcons name="chat" size={20} color="#4CAF50" />
+            <Text style={styles.floatingLeftText}>Send Inquiry</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.floatingRight}
+            onPress={handlePayRent}
+          >
+            <MaterialIcons name="payment" size={20} color="#fff" />
+            <Text style={styles.floatingRightText}>Make Payment</Text>
+          </TouchableOpacity>
+        </Animated.View>
+      ) : null}
+      
+      {/* Alternative bar for landlords viewing their own property */}
+      {((property?.data ?? property)?.monthly_rent) && isOwnProperty ? (
+        <View style={styles.ownerPropertyBar}>
+          <MaterialIcons name="home" size={24} color="#4CAF50" />
+          <Text style={styles.ownerPropertyText}>This is your property</Text>
+        </View>
+      ) : null}
+    </View>
   );
 };
 
@@ -393,9 +593,13 @@ const styles = StyleSheet.create({
     height: 300,
     backgroundColor: '#f0f0f0',
   },
-  mainImage: {
+  imageScroll: {
     width: '100%',
     height: '100%',
+  },
+  mainImage: {
+    width: Dimensions.get('window').width,
+    height: 300,
   },
   noImage: {
     width: '100%',
@@ -670,6 +874,154 @@ const styles = StyleSheet.create({
   },
   primaryButtonText: {
     color: 'white',
+    fontWeight: '600',
+  },
+  containerOuter: {
+    flex: 1,
+    backgroundColor: '#fff',
+    position: 'relative',
+  },
+  scrollArea: {
+    flex: 1,
+    paddingBottom: 140,
+  },
+  floatingBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 16,
+    zIndex: 20,
+    alignItems: 'center',
+  },
+  floatingButton: {
+    width: '100%',
+    backgroundColor: '#4CAF50',
+    borderRadius: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    elevation: 6,
+  },
+  floatingButtonText: {
+    color: '#fff',
+    fontWeight: '700',
+    marginLeft: 10,
+    fontSize: 16,
+  },
+  floatingLeft: {
+    flex: 1,
+    backgroundColor: '#fff',
+    borderRadius: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  floatingLeftText: {
+    color: '#4CAF50',
+    fontWeight: '700',
+    marginLeft: 8,
+    fontSize: 14,
+  },
+  floatingRight: {
+    flex: 1,
+    backgroundColor: '#4CAF50',
+    borderRadius: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    elevation: 6,
+  },
+  floatingRightText: {
+    color: '#fff',
+    fontWeight: '700',
+    marginLeft: 8,
+    fontSize: 14,
+  },
+  ratingsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 15,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  ratingsButtonLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  ratingsButtonText: {
+    marginLeft: 12,
+  },
+  ratingsTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  ratingsSubtitle: {
+    fontSize: 13,
+    color: '#666',
+    marginTop: 2,
+  },
+  ownerPropertyBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#E8F5E9',
+    borderTopWidth: 2,
+    borderTopColor: '#4CAF50',
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ownerPropertyText: {
+    color: '#4CAF50',
+    fontSize: 16,
+    fontWeight: '600',
+    marginLeft: 10,
+  },
+  errorText: {
+    fontSize: 16,
+    color: '#666',
+    marginTop: 16,
+    textAlign: 'center',
+    paddingHorizontal: 32,
+  },
+  retryButton: {
+    marginTop: 24,
+    backgroundColor: '#4CAF50',
+    paddingHorizontal: 32,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 16,
     fontWeight: '600',
   },
 });

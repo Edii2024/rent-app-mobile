@@ -9,8 +9,14 @@ import {
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
-import { subscriptionService, paymentService } from '../services';
-import * as FileSystem from 'expo-file-system';
+import { paymentService } from '../services';
+import NotificationBadge from '../components/NotificationBadge';
+
+const subscriptionService = {
+  getCurrentSubscription: async () => ({ subscription: null }),
+  checkStatus: async () => ({ has_active_subscription: false }),
+};
+import { cacheDirectory, writeAsStringAsync } from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 const ProfileScreen = ({ navigation }) => {
@@ -40,14 +46,21 @@ const ProfileScreen = ({ navigation }) => {
   const loadPaymentHistory = async () => {
     setPaymentsLoading(true);
     try {
-      // Fetch tenant payment history
-      const tenantPaymentsData = await paymentService.getPaymentHistory({ tenant_id: user.id });
+      // Fetch tenant payment history (payments where user is tenant)
+      const tenantPaymentsData = await paymentService.getPaymentHistory({ 
+        role: 'tenant',
+        per_page: 5 
+      });
       setTenantPayments(tenantPaymentsData?.data || []);
-      // Fetch landlord payment history
-      const landlordPaymentsData = await paymentService.getPaymentHistory({ landlord_id: user.id });
+      
+      // Fetch landlord payment history (payments where user is landlord)
+      const landlordPaymentsData = await paymentService.getPaymentHistory({ 
+        role: 'landlord',
+        per_page: 5 
+      });
       setLandlordPayments(landlordPaymentsData?.data || []);
     } catch (error) {
-      // Handle error
+      console.error('Failed to load payment history:', error);
     } finally {
       setPaymentsLoading(false);
     }
@@ -81,29 +94,29 @@ const ProfileScreen = ({ navigation }) => {
 
   const handleDownloadReceipt = async (paymentId, type = 'pdf') => {
     try {
+      console.log('📄 Downloading receipt:', { paymentId, type });
       let fileUri;
+      
       if (type === 'pdf') {
-        const response = await paymentService.downloadReceiptPdf(paymentId);
-        fileUri = FileSystem.cacheDirectory + `receipt_${paymentId}.pdf`;
-        await FileSystem.writeAsStringAsync(fileUri, response, { encoding: FileSystem.EncodingType.Base64 });
+        fileUri = cacheDirectory + `receipt_${paymentId}.pdf`;
+        // Download PDF directly to file system
+        await paymentService.downloadReceiptPdf(paymentId, fileUri);
       } else {
         const response = await paymentService.downloadReceiptJson(paymentId);
-        fileUri = FileSystem.cacheDirectory + `receipt_${paymentId}.json`;
-        await FileSystem.writeAsStringAsync(fileUri, JSON.stringify(response), { encoding: FileSystem.EncodingType.UTF8 });
+        fileUri = cacheDirectory + `receipt_${paymentId}.json`;
+        await writeAsStringAsync(fileUri, JSON.stringify(response, null, 2));
       }
+      
+      console.log('✅ Receipt downloaded to:', fileUri);
       await Sharing.shareAsync(fileUri);
     } catch (error) {
-      Alert.alert('Download Failed', 'Could not download receipt.');
+      console.error('❌ Receipt download failed:', error);
+      const errorMessage = error?.response?.data?.message || error?.message || 'Could not download receipt.';
+      Alert.alert('Download Failed', errorMessage);
     }
   };
 
   const menuItems = [
-        {
-          icon: 'bolt',
-          title: 'NAWEC Calculator',
-          subtitle: 'Preview units and track tokens',
-          onPress: () => navigation.push('Nawec'),
-        },
     {
       icon: 'person',
       title: 'Account Settings',
@@ -147,6 +160,15 @@ const ProfileScreen = ({ navigation }) => {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Header */}
         <View style={styles.header}>
+          {/* Notification Bell for All Users (Tenants, Landlords, Property Owners) */}
+          <TouchableOpacity 
+            style={styles.notificationButton}
+            onPress={() => navigation.navigate('Notifications')}
+          >
+            <MaterialIcons name="notifications" size={28} color="#fff" />
+            <NotificationBadge />
+          </TouchableOpacity>
+          
           <View style={styles.avatarContainer}>
             <MaterialIcons name="account-circle" size={80} color="#4CAF50" />
           </View>
@@ -288,28 +310,7 @@ const ProfileScreen = ({ navigation }) => {
             <MaterialIcons name="home" size={24} color="#fff" style={{marginRight: 8}} />
             <Text style={{color: '#fff', fontWeight: 'bold', fontSize: 16}}>View My Properties</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={{
-              backgroundColor: '#4CAF50',
-              padding: 16,
-              borderRadius: 10,
-              flexDirection: 'row',
-              alignItems: 'center',
-              width: '100%',
-              justifyContent: 'center',
-            }}
-            onPress={() => navigation.navigate('PaymentScreen', {
-              rentId: tenantPayments[0]?.rent_id || null,
-              amount: tenantPayments[0]?.amount_due || 0,
-              propertyName: tenantPayments[0]?.property_name || '',
-              dueDate: tenantPayments[0]?.due_date || '',
-              period: tenantPayments[0]?.period || '',
-            })}
-            disabled={tenantPayments.length === 0}
-          >
-            <MaterialIcons name="payment" size={24} color="#fff" style={{marginRight: 8}} />
-            <Text style={{color: '#fff', fontWeight: 'bold', fontSize: 16}}>Make Payment</Text>
-          </TouchableOpacity>
+          {/* Removed direct Make Payment button - payments are initiated from properties */}
         </View>
 
         {/* Logout Button */}
@@ -337,6 +338,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     borderBottomWidth: 1,
     borderBottomColor: '#eee',
+    position: 'relative',
+  },
+  notificationButton: {
+    position: 'absolute',
+    top: 35,
+    right: 20,
+    padding: 8,
+    borderRadius: 20,
+    backgroundColor: '#4CAF50',
+    zIndex: 10,
   },
   avatarContainer: {
     marginBottom: 15,

@@ -8,10 +8,13 @@ import {
   FlatList,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { navigateToPropertyDetail } from '../navigation/NavigationService';
+import { useAuthStore } from '../store';
 
 const PropertyCard = ({ property, onPress, isFavorite, onFavoritePress }) => {
   if (!property) return null; // guard against undefined items
 
+  const { user } = useAuthStore();
   const images = Array.isArray(property.images) ? property.images : [];
   const imageUrl = images[0] || 'https://via.placeholder.com/300x200';
   const monthlyRent = property.monthly_rent || 0;
@@ -20,10 +23,13 @@ const PropertyCard = ({ property, onPress, isFavorite, onFavoritePress }) => {
   const locationName = property.location_zone?.zone_name || property.address || 'Location N/A';
   const propertyType = property.property_type || 'Property';
   
+  // Check if the current user is the landlord/owner of this property
+  const isOwnProperty = user && property.landlord_id && user.id === property.landlord_id;
+  
   return (
     <TouchableOpacity
       style={styles.card}
-      onPress={onPress}
+      onPress={() => navigateToPropertyDetail(property)}
       activeOpacity={0.7}
     >
       {/* Image Container */}
@@ -102,7 +108,10 @@ const PropertyCard = ({ property, onPress, isFavorite, onFavoritePress }) => {
             </Text>
             <Text style={styles.priceLabel}>/month</Text>
           </View>
-          <TouchableOpacity style={styles.viewButton} onPress={onPress}>
+          <TouchableOpacity
+            style={styles.viewButton}
+            onPress={() => navigateToPropertyDetail(property)}
+          >
             <Text style={styles.viewButtonText}>View</Text>
             <MaterialIcons name="arrow-forward" size={16} color="white" />
           </TouchableOpacity>
@@ -124,14 +133,24 @@ const PropertyCard = ({ property, onPress, isFavorite, onFavoritePress }) => {
           </View>
         )}
 
-        {/* ModemPay Button */}
-        <TouchableOpacity
-          style={styles.payButton}
-          onPress={() => onPress('pay', property)}
-        >
-          <MaterialIcons name="payment" size={20} color="#fff" style={styles.payIcon} />
-          <Text style={styles.payButtonText}>Pay Rent (ModemPay)</Text>
-        </TouchableOpacity>
+        {/* ModemPay Button - Only show if not the landlord's own property */}
+        {!isOwnProperty && (
+          <TouchableOpacity
+            style={styles.payButton}
+            onPress={() => onPress && onPress('pay', property)}
+          >
+            <MaterialIcons name="payment" size={20} color="#fff" style={styles.payIcon} />
+            <Text style={styles.payButtonText}>Pay Rent (ModemPay)</Text>
+          </TouchableOpacity>
+        )}
+        
+        {/* Alternative action for landlords viewing their own property */}
+        {isOwnProperty && (
+          <View style={styles.ownerBadgeContainer}>
+            <MaterialIcons name="home" size={18} color="#4CAF50" />
+            <Text style={styles.ownerBadgeText}>Your Property</Text>
+          </View>
+        )}
       </View>
     </TouchableOpacity>
   );
@@ -302,6 +321,23 @@ const styles = StyleSheet.create({
   payButtonText: {
     color: '#fff',
     fontWeight: 'bold',
+  },
+  ownerBadgeContainer: {
+    backgroundColor: '#E8F5E9',
+    padding: 10,
+    borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: '#4CAF50',
+  },
+  ownerBadgeText: {
+    color: '#4CAF50',
+    fontSize: 12,
+    fontWeight: '600',
+    marginLeft: 6,
   },
 });
 

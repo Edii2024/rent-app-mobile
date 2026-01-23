@@ -42,13 +42,45 @@ const RegisterScreen = ({ navigation }) => {
         return;
       }
 
+      // Name validation (only letters and spaces)
+      const nameRegex = /^[a-zA-Z\s]+$/;
+      if (!nameRegex.test(fullName)) {
+        setError('Name should only contain letters and spaces');
+        return;
+      }
+
+      // Email validation
+      const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+      if (!emailRegex.test(email)) {
+        setError('Please enter a valid email address');
+        return;
+      }
+
+      // Phone validation (only numbers, +, -, spaces, parentheses)
+      const phoneRegex = /^[0-9+\-\s()]+$/;
+      if (!phoneRegex.test(phone)) {
+        setError('Phone number contains invalid characters');
+        return;
+      }
+
       if (password !== confirmPassword) {
         setError('Passwords do not match');
         return;
       }
 
-      if (password.length < 6) {
-        setError('Password must be at least 6 characters');
+      // Enhanced password validation
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters');
+        return;
+      }
+
+      // Check for lowercase, uppercase, and digit
+      const hasLowercase = /[a-z]/.test(password);
+      const hasUppercase = /[A-Z]/.test(password);
+      const hasDigit = /\d/.test(password);
+
+      if (!hasLowercase || !hasUppercase || !hasDigit) {
+        setError('Password must contain at least one lowercase letter, one uppercase letter, and one digit');
         return;
       }
 
@@ -57,33 +89,43 @@ const RegisterScreen = ({ navigation }) => {
         return;
       }
 
-      // Email validation
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(email)) {
-        setError('Please enter a valid email address');
-        return;
-      }
-
       setLoading(true);
 
       // Backend expects `name` and `role` fields
-      const response = await authService.register({
-        name: fullName,
+      const userData = {
+        name: fullName.trim(),
         role,
-        email,
-        phone,
+        email: email.toLowerCase().trim(),
+        phone: phone.trim(),
         password,
         password_confirmation: confirmPassword,
+      };
+      
+      console.log('Attempting registration with:', {
+        ...userData,
+        password: '***',
+        password_confirmation: '***'
+      });
+      
+      const response = await authService.register(userData);
+      
+      console.log('Registration response received:', {
+        hasToken: !!response?.token,
+        hasUser: !!response?.user,
+        success: response?.success,
+        message: response?.message
       });
 
       // Store token (await to ensure it's saved to SecureStore)
       if (response.token) {
         await setToken(response.token);
+        console.log('Token stored successfully');
       }
 
       // Store user data
       if (response.user) {
         setUser(response.user);
+        console.log('User data stored successfully');
       }
 
       // Success message
@@ -98,6 +140,11 @@ const RegisterScreen = ({ navigation }) => {
         ]
       );
     } catch (err) {
+      console.error('Registration error:', {
+        message: err.message,
+        response: err.response?.data,
+        status: err.response?.status,
+      });
       const errorMessage = parseApiError(err);
       setError(errorMessage);
       // Only show alert if it's not a duplicate email (user can see the error message)
@@ -122,7 +169,13 @@ const RegisterScreen = ({ navigation }) => {
         <View style={styles.header}>
           <TouchableOpacity
             style={styles.backButton}
-            onPress={() => navigation.goBack()}
+            onPress={() => {
+              if (navigation.canGoBack()) {
+                navigation.goBack();
+              } else {
+                navigation.navigate('Login');
+              }
+            }}
             disabled={loading}
           >
             <MaterialIcons name="arrow-back" size={24} color="#333" />
@@ -177,6 +230,7 @@ const RegisterScreen = ({ navigation }) => {
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -199,6 +253,7 @@ const RegisterScreen = ({ navigation }) => {
               value={phone}
               onChangeText={setPhone}
               keyboardType="phone-pad"
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -248,10 +303,11 @@ const RegisterScreen = ({ navigation }) => {
             />
             <TextInput
               style={styles.input}
-              placeholder="At least 6 characters"
+              placeholder="At least 8 characters"
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />
@@ -285,6 +341,7 @@ const RegisterScreen = ({ navigation }) => {
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               secureTextEntry={!showConfirmPassword}
+              autoCapitalize="none"
               editable={!loading}
               placeholderTextColor="#ccc"
             />

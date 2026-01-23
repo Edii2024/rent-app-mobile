@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { rentService } from '../services';
+import NotificationBadge from '../components/NotificationBadge';
 
 const MyRentsScreen = ({ navigation }) => {
   const [rents, setRents] = useState([]);
@@ -184,9 +185,18 @@ const MyRentsScreen = ({ navigation }) => {
           <MaterialIcons name="arrow-back" size={24} color="#333" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>My Rents</Text>
-        <TouchableOpacity onPress={() => navigation.navigate('PaymentHistory')}>
-          <MaterialIcons name="history" size={24} color="#4CAF50" />
-        </TouchableOpacity>
+        <View style={styles.headerActions}>
+          <TouchableOpacity 
+            onPress={() => navigation.navigate('Notifications')}
+            style={styles.iconButton}
+          >
+            <MaterialIcons name="notifications" size={24} color="#4CAF50" />
+            <NotificationBadge />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => navigation.navigate('PaymentHistory')}>
+            <MaterialIcons name="history" size={24} color="#4CAF50" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Filter Tabs */}
@@ -267,6 +277,14 @@ const styles = StyleSheet.create({
     backgroundColor: 'white',
     borderBottomWidth: 1,
     borderBottomColor: '#eee',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 15,
+  },
+  iconButton: {
+    position: 'relative',
   },
   headerTitle: {
     fontSize: 20,

@@ -16,6 +16,9 @@ import { useRoute } from '@react-navigation/native';
 import { propertyPostingService } from '../services';
 import { useAuthStore } from '../store';
 import { parseApiError } from '../utils/errorHandler';
+import api from '../services/api';
+import PropertyLimitProgress from '../components/PropertyLimitProgress';
+import UpgradePromptModal from '../components/UpgradePromptModal';
 
 const PROPERTY_TYPES = ['apartment', 'house', 'studio', 'villa', 'compound'];
 const FURNISHING = ['furnished', 'semi_furnished', 'unfurnished'];
@@ -39,8 +42,16 @@ const AddPropertyScreen = ({ navigation }) => {
   const [pickedImages, setPickedImages] = useState([]);
   const [replaceImages, setReplaceImages] = useState(false);
   const [saving, setSaving] = useState(false);
+  
+  // Property limit states
+  const [propertyLimits, setPropertyLimits] = useState(null);
+  const [loadingLimits, setLoadingLimits] = useState(true);
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   useEffect(() => {
+    // Fetch property limits on mount
+    fetchPropertyLimits();
+    
     if (editingProperty) {
       setTitle(editingProperty.title || '');
       setDescription(editingProperty.description || '');
@@ -57,6 +68,24 @@ const AddPropertyScreen = ({ navigation }) => {
       setExistingImages(Array.isArray(editingProperty.images) ? editingProperty.images : []);
     }
   }, [editingProperty]);
+
+  // Fetch property limits from backend
+  const fetchPropertyLimits = async () => {
+    try {
+      setLoadingLimits(true);
+      const response = await api.get('/properties/plan-limits');
+      if (response.data.success) {
+        setPropertyLimits(response.data);
+      } else {
+        setPropertyLimits(null);
+      }
+    } catch (error) {
+      console.error('Failed to fetch property limits:', error);
+      setPropertyLimits(null);
+    } finally {
+      setLoadingLimits(false);
+    }
+  };
 
   const requestMediaPermission = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -101,6 +130,12 @@ const AddPropertyScreen = ({ navigation }) => {
       return;
     }
 
+    // Check property limit before allowing new creation (not for edits)
+    if (!isEdit && propertyLimits && !propertyLimits.can_post) {
+      setShowUpgradeModal(true);
+      return;
+    }
+
     if (!title || !description || !monthlyRent || !locationZoneId) {
       Alert.alert('Missing fields', 'Title, description, rent, and location zone are required.');
       return;
@@ -138,24 +173,86 @@ const AddPropertyScreen = ({ navigation }) => {
           },
         },
       ]);
+      
+      // Refresh limits after successful creation
+      if (!isEdit) {
+        fetchPropertyLimits();
+      }
     } catch (err) {
       const errorMsg = parseApiError(err);
       
-      // Check if error is due to subscription requirement
-      if (err.response?.status === 402 || err.response?.data?.requires_subscription) {
+      console.error('Property creation error:', {
+        status: err.response?.status,
+        data: err.response?.data,
+        message: errorMsg
+      });
+      
+      // Check if error is due to subscription requirement or limit reached
+      if (err.response?.status === 403) {
+        const errorData = err.response.data;
+        
+        if (errorData?.upgrade_required) {
+          setShowUpgradeModal(true);
+        } else if (errorData?.message?.includes('subscription')) {
+          Alert.alert(
+            'Subscription Required',
+            errorData.message || 'You need an active subscription to post properties.',
+            [
+              {
+                text: 'Cancel',
+                style: 'cancel',
+              },
+              {
+                text: 'View Plans',
+                onPress: () => navigation.navigate('PlanSelection'),
+              },
+            ]
+          );
+        } else if (errorData?.message?.includes('landlord')) {
+          Alert.alert(
+            'Account Type Required',
+            'Only landlord accounts can post properties. Please ensure your account is set up as a landlord.',
+            [{ text: 'OK' }]
+          );
+        } else if (errorData?.message?.includes('limit')) {
+          Alert.alert(
+            'Property Limit Reached',
+            errorData.message || 'You have reached your plan limit.',
+            [
+              {
+                text: 'Cancel',
+                style: 'cancel',
+              },
+              {
+                text: 'Upgrade Plan',
+                onPress: () => navigation.navigate('PlanSelection'),
+              },
+            ]
+          );
+        } else {
+          Alert.alert('Error', errorMsg || 'Permission denied');
+        }
+      } else if (err.response?.status === 401 || err.response?.data?.requires_auth) {
         Alert.alert(
-          'Subscription Required',
-          'You need to subscribe to a plan before you can post properties.',
+          'Authentication Required',
+          'Please log in again to continue.',
           [
             {
-              text: 'Cancel',
-              style: 'cancel',
-            },
-            {
-              text: 'View Plans',
-              onPress: () => navigation.navigate('PlanSelection'),
+              text: 'OK',
+              onPress: () => navigation.navigate('Login'),
             },
           ]
+        );
+      } else if (!err.response) {
+        // Network error
+        Alert.alert(
+          'Connection Error',
+          'Cannot connect to server. Please check your internet connection and try again.',
+          [{ text: 'OK' }]
+        );
+      } else {
+        Alert.alert('Error', errorMsg || 'Failed to save property');
+      }
         );
       } else {
         Alert.alert('Error', errorMsg);
@@ -171,6 +268,34 @@ const AddPropertyScreen = ({ navigation }) => {
       <Text style={styles.subtitle}>
         Landlords can {isEdit ? 'update' : 'create'} listings here.
       </Text>
+
+      {/* Property Limit Progress Indicator (only for new properties and landlords) */}
+      {!isEdit && !loadingLimits && propertyLimits && user?.role === 'landlord' && (
+        <PropertyLimitProgress
+          current={propertyLimits.current_listings || 0}
+          max={propertyLimits.max_listings || 0}
+          planName={propertyLimits.plan_name || 'No Plan'}
+          userType={user?.role || 'landlord'}
+          onRefresh={fetchPropertyLimits}
+        />
+      )}
+
+      {/* Loading limits indicator */}
+      {!isEdit && loadingLimits && (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="small" color="#007AFF" />
+          <Text style={styles.loadingText}>Checking property limits...</Text>
+        </View>
+      )}
+
+      {/* Upgrade Modal */}
+      <UpgradePromptModal
+        visible={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+        currentPlan={{ name: propertyLimits?.plan_name || 'Basic Plan' }}
+        currentCount={propertyLimits?.current_listings || 0}
+        maxAllowed={propertyLimits?.max_listings || 0}
+      />
 
       <View style={styles.card}>
         <Text style={styles.label}>Title *</Text>
@@ -341,6 +466,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#666',
     marginBottom: 16,
+  },
+  loadingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fff',
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 16,
+    gap: 10,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: '#666',
   },
   card: {
     backgroundColor: '#fff',

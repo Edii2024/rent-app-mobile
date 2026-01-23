@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   View,
   StyleSheet,
@@ -9,10 +10,14 @@ import {
   Alert,
   Image,
   Linking,
+  Platform,
 } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import openUrlWithFallback from '../utils/openUrlWithFallback';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../store';
-import { subscriptionService } from '../services';
+import { subscriptionService, subscriptionPaymentService } from '../services';
+import { navigate, isReadyRef } from '../navigation/NavigationService';
 import { parseApiError } from '../utils/errorHandler';
 
 const PlanSelectionScreen = ({ navigation }) => {
@@ -25,35 +30,46 @@ const PlanSelectionScreen = ({ navigation }) => {
     setUser: state.setUser,
   }));
 
+  const [customerType, setCustomerType] = useState(user?.role === 'landlord' ? 'landlord' : 'tenant');
+  const [isFocused, setIsFocused] = useState(false);
+
   useEffect(() => {
     checkExistingSubscription();
   }, []);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      setIsFocused(true);
+      return () => setIsFocused(false);
+    }, [])
+  );
 
   const checkExistingSubscription = async () => {
     try {
       // Check if user already has an active subscription
       const currentSub = await subscriptionService.getCurrentSubscription();
-      if (currentSub?.subscription && currentSub.subscription.status === 'active') {
+      const subscriptionObj = currentSub?.data || currentSub?.subscription || currentSub || null;
+      if (subscriptionObj && subscriptionObj.status === 'active') {
         // User already has active subscription, go to Main
         setUser({
           ...user,
-          subscription_plan: currentSub.subscription,
+          subscription_plan: subscriptionObj,
         });
         setLoading(false);
         return; // RootNavigator will automatically show Main
       }
-      // No active subscription, load plans
-      loadPlans();
+      // No active subscription, load plans for current customer type
+      loadPlans(customerType);
     } catch (err) {
       // If error checking subscription, load plans anyway
-      loadPlans();
+      loadPlans(customerType);
     }
   };
 
-  const loadPlans = async () => {
+  const loadPlans = async (type = customerType) => {
     try {
-      const response = await subscriptionService.getPlans();
-      setPlans(response.plans || []);
+      const response = await subscriptionService.getPlans({ customer_type: type });
+      setPlans(response.plans || response.data?.plans || []);
       setLoading(false);
     } catch (err) {
       console.error('Failed to load plans:', err);
@@ -64,75 +80,207 @@ const PlanSelectionScreen = ({ navigation }) => {
     }
   };
 
-  const handleSubscribe = async (planId) => {
+  // Change customer type (tenant / landlord) and reload plans
+  const handleCustomerTypeChange = (type) => {
+    if (type === customerType) return;
+    setCustomerType(type);
+    setLoading(true);
+    setPlans([]);
+    loadPlans(type);
+  };
+
+  const handleSubscribe = async () => {
+    console.log('=== SUBSCRIBE BUTTON CLICKED ===');
+    
+    if (!selectedPlan) {
+      Alert.alert('Select a plan', 'Please select a subscription plan first');
+      return;
+    }
+
+    // Require phone for ModemPay flow
+    if (!user?.phone || String(user.phone).trim() === '') {
+      const navigateToProfile = () => {
+        try {
+          if (isReadyRef.current) {
+            navigate('Main', { screen: 'Profile' });
+            return;
+          }
+
+          if (navigation && typeof navigation.navigate === 'function') {
+            navigation.navigate('Profile');
+            return;
+          }
+
+          let attempts = 0;
+          const maxAttempts = 8;
+          const interval = setInterval(() => {
+            attempts += 1;
+            if (isReadyRef.current) {
+              navigate('Main', { screen: 'Profile' });
+              clearInterval(interval);
+            } else if (navigation && typeof navigation.navigate === 'function') {
+              navigation.navigate('Profile');
+              clearInterval(interval);
+            } else if (attempts >= maxAttempts) {
+              clearInterval(interval);
+            }
+          }, 300);
+        } catch (e) {
+          console.warn('Failed to navigate to Profile', e?.message || e);
+        }
+      };
+
+      Alert.alert(
+        'Phone Required',
+        'A phone number is required to pay with ModemPay. Please add your phone number to your profile.',
+        [
+          { text: 'Update Profile', onPress: navigateToProfile },
+          { text: 'Cancel', style: 'cancel' },
+        ]
+      );
+
+      return;
+    }
+
     try {
-      if (!selectedPlan) {
-        Alert.alert('Select a plan', 'Please select a subscription plan first');
+      setSubscribing(true);
+      console.log('🟢 Calling API for plan:', selectedPlan.id);
+
+      // 1. Use subscriptionPaymentService helper to initiate ModemPay flow
+      const init = await subscriptionPaymentService.processModemPayPayment(selectedPlan.id, user?.phone || '');
+
+      console.log('✅ processModemPayPayment result:', init);
+
+      if (!init || !init.success) {
+        if (init && init.alreadyPaid) {
+          // If backend says user already has an active subscription, update local user and redirect
+          try {
+            if (init.subscription) {
+              setUser({
+                ...user,
+                subscription_plan: init.subscription,
+                subscription: init.subscription,
+              });
+            }
+          } catch (e) {
+            // ignore store update errors
+          }
+
+              const navigateToProperties = () => {
+                try {
+                  if (isReadyRef.current) {
+                    navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+                    return;
+                  }
+
+                  if (navigation && typeof navigation.navigate === 'function') {
+                    navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+                    return;
+                  }
+
+                  let attempts = 0;
+                  const maxAttempts = 8;
+                  const interval = setInterval(() => {
+                    attempts += 1;
+                    if (isReadyRef.current) {
+                      navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+                      clearInterval(interval);
+                    } else if (navigation && typeof navigation.navigate === 'function') {
+                      navigate('Main', { screen: 'Home', params: { screen: 'HomeBase' } });
+                      clearInterval(interval);
+                    } else if (attempts >= maxAttempts) {
+                      clearInterval(interval);
+                    }
+                  }, 300);
+                } catch (err) {
+                  console.warn('Navigation fallback failed', err?.message || err);
+                }
+              };
+
+          Alert.alert('Already Subscribed', init.message || 'You already have an active subscription', [
+            { text: 'OK', onPress: navigateToProperties },
+          ]);
+
+          return;
+        }
+
+        Alert.alert('Error', init?.error || 'Unable to initiate payment');
         return;
       }
 
-      setSubscribing(true);
+      const paymentUrl = init.paymentUrl || init.payment?.payment_url || init.payment?.paymentUrl;
+      const reference = init.reference || init.payment?.reference || init.payment?.payment_reference;
+      const paymentId = init.paymentId || init.payment?.payment_id || init.payment?.id;
 
-      // Initiate payment (which will show ModemPay options)
-      const response = await subscriptionService.initiateSubscriptionPayment({
-        plan_id: selectedPlan.id,
-        payment_method: 'modempay',
-        phone: user?.phone || '',
+      console.log('💰 Payment initiation response:', {
+        hasPaymentUrl: !!paymentUrl,
+        hasReference: !!reference,
+        hasPaymentId: !!paymentId,
+        paymentUrl: paymentUrl?.substring(0, 50) + '...',
+        reference,
+        paymentId
       });
 
-      // DEBUG: Log full raw response from backend for troubleshooting ModemPay mapping
-      try {
-        // eslint-disable-next-line no-console
-        console.log('DEBUG: initiateSubscriptionPayment response:', response);
-      } catch (e) {
-        // ignore
+      if (!paymentUrl) {
+        Alert.alert('Error', 'Payment URL missing from provider response');
+        return;
       }
 
-      // Normalize possible response shapes from backend / ModemPay
-      const paymentUrl = response.payment_url || response.payment_link || response.data?.payment_link || response.data?.payment_url;
-      const paymentId = response.payment_id || response.data?.payment_intent_id || response.data?.payment_id;
-      const reference = response.reference || response.data?.reference || response.data?.metadata?.reference || response.data?.reference_id;
+      if (!reference) {
+        console.warn('⚠️ Warning: Payment reference is missing from backend response!');
+        // Continue anyway - maybe the return URL will have it
+      }
 
-      if (paymentUrl) {
-        // Quick-fix: open ModemPay checkout immediately (external browser) and
-        // navigate to verification so app can verify when user returns.
+      // Prefer in-app WebView when navigationRef is ready; otherwise open in external browser.
+      // Use a short retry loop for navigator readiness to avoid navigation initialization errors.
+      const tryNavigate = async () => {
         try {
-          Linking.openURL(paymentUrl).catch(() => {});
-        } catch (e) {
-          // ignore
+          const maxAttempts = 6;
+          const delayMs = 300;
+          let attempt = 0;
+
+          while (attempt < maxAttempts) {
+            try {
+              if (isReadyRef.current) {
+                navigate('SubscriptionPayment', {
+                  paymentUrl,
+                  paymentId,
+                  reference,
+                  planId: selectedPlan.id,
+                  amount: init.payment?.amount || selectedPlan.price,
+                  currency: init.payment?.currency || 'GMD',
+                  flow: 'subscription',
+                });
+                return;
+              }
+            } catch (e) {
+              // ignore and retry
+            }
+
+            // wait a bit then retry
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise((res) => setTimeout(res, delayMs));
+            attempt += 1;
+          }
+
+          // If navigator never became ready, open external browser as a reliable fallback
+          await openUrlWithFallback(paymentUrl);
+        } catch (err) {
+          console.warn('Navigation fallback failed, opening URL externally', err?.message || err);
+          try { Linking.openURL(paymentUrl).catch(() => {}); } catch (_) {}
         }
+      };
 
-        navigation.navigate('SubscriptionPayment', {
-          paymentId,
-          planId: selectedPlan.id,
-          paymentUrl,
-          reference,
-          flow: 'subscription',
-          paymentReference: reference,
-        });
-      } else if (response.subscription) {
-        // Already activated (if they had a pending payment)
-        const updatedUser = {
-          ...user,
-          subscription_plan: response.subscription,
-        };
-        setUser(updatedUser);
+      await tryNavigate();
 
-        Alert.alert('Success', 'Subscription activated!', [
-          {
-            text: 'Continue',
-            onPress: () => {
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'Main' }],
-              });
-            },
-          },
-        ]);
-      }
     } catch (err) {
+      console.log('❌ ERROR in handleSubscribe:', err);
+      console.log('Error response:', err.response?.data);
+      console.log('Error message:', err.message);
+      
       Alert.alert('Subscription Failed', parseApiError(err));
     } finally {
+      console.log('=== SUBSCRIBE PROCESS COMPLETE ===');
       setSubscribing(false);
     }
   };
@@ -171,7 +319,10 @@ const PlanSelectionScreen = ({ navigation }) => {
                 selectedPlan?.id === plan.id && styles.planCardSelected,
                 plan.is_popular && styles.planCardPopular,
               ]}
-              onPress={() => setSelectedPlan(plan)}
+              onPress={() => {
+                console.log('Plan selected:', plan.id);
+                setSelectedPlan(plan);
+              }}
               disabled={subscribing}
             >
               {plan.is_popular && (
@@ -230,7 +381,9 @@ const PlanSelectionScreen = ({ navigation }) => {
                         style={styles.featureIcon}
                       />
                       <Text style={styles.featureText}>
-                        {plan.max_listings || plan.max_properties || 0} property listings
+                        {(plan.max_listings || plan.max_properties) === -1 
+                          ? 'Unlimited' 
+                          : (plan.max_listings || plan.max_properties || 0)} property listings
                       </Text>
                     </View>
                     <View style={styles.feature}>
@@ -291,6 +444,10 @@ const PlanSelectionScreen = ({ navigation }) => {
               <Text style={styles.detailLabel}>Renewal:</Text>
               <Text style={styles.detailValue}>{selectedPlan.billing_period}</Text>
             </View>
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>Price:</Text>
+              <Text style={styles.detailValue}>GMD {selectedPlan.price}</Text>
+            </View>
           </View>
         )}
       </ScrollView>
@@ -302,7 +459,7 @@ const PlanSelectionScreen = ({ navigation }) => {
             styles.subscribeButton,
             (!selectedPlan || subscribing) && styles.subscribeButtonDisabled,
           ]}
-          onPress={() => handleSubscribe(selectedPlan?.id)}
+          onPress={handleSubscribe}
           disabled={!selectedPlan || subscribing}
         >
           {subscribing ? (
@@ -311,7 +468,7 @@ const PlanSelectionScreen = ({ navigation }) => {
             <>
               <MaterialIcons name="done-all" size={20} color="white" />
               <Text style={styles.subscribeButtonText}>
-                Subscribe for GMD {selectedPlan?.price || '0'}
+                {`Subscribe for GMD ${selectedPlan?.price || '0.00'}`}
               </Text>
             </>
           )}
